@@ -113,3 +113,33 @@ Open **Actions → Desktop builds**, select a run and download the artifact
 for your OS. Unzip the outer Actions archive first. Linux contains a tarball,
 macOS contains a zipped app and Windows contains the executable. Artifacts
 are temporary workflow outputs and can be rebuilt from the same commit.
+
+## Publishing a version
+
+Push a new stable tag in the form `vMAJOR.MINOR.PATCH` to the GitHub
+repository. For example, to release 1.0.1 from the current main branch:
+
+```sh
+git switch main
+git pull --ff-only
+git tag -a v1.0.1 -m "RustyEgg 1.0.1"
+git push origin v1.0.1
+```
+
+The tag supplies the version in the Actions checkout, including the Cargo
+package, lockfile entry, macOS bundle and download names. No version bump
+commit is required. Local source builds use Cargo.toml. Use a fresh tag
+for each release. Pre-release suffixes and leading zeros are unsupported.
+
+Once all three platform jobs succeed, the release job checks the binaries
+and publishes a GitHub release with generated notes and three attachments.
+Only that job requests write access to repository contents. It uses the
+built-in GitHub token. No personal access token is required. Branch pushes,
+pull requests and manual runs never publish.
+
+To rehearse, select **Actions → Desktop builds → Run workflow**, choose
+main and enter a sample tag such as `v1.2.3` in the optional preview field.
+The **Release-preview** artifact contains the three versioned downloads.
+No tag or release is created. If a real tagged build fails, inspect the
+failed job and use **Re-run failed jobs** for transient errors. An existing
+published release is never overwritten.

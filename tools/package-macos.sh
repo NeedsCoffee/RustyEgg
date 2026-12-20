@@ -6,6 +6,7 @@ for arch in aarch64 x86_64; do
     cargo build --locked --release --target "$arch-apple-darwin"
 done
 
+version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
 app=target/RustyEgg.app
 mkdir -p "$app/Contents/MacOS"
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/rustyegg -output "$app/Contents/MacOS/RustyEgg"
@@ -18,8 +19,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>org.rustyegg.game</string>
     <key>CFBundleName</key><string>RustyEgg</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundleVersion</key><string>1.0.0</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>

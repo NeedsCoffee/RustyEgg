@@ -1,5 +1,15 @@
 name: Desktop builds
-on: [workflow_dispatch, push, pull_request]
+on:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      preview_tag:
+        description: Optional release rehearsal tag, e.g. v1.2.3 (never publishes)
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -11,6 +21,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Apply release version to this build
+        if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.preview_tag != ''
+        shell: bash
+        env:
+          VERSION_TAG: ${{ inputs.preview_tag || github.ref_name }}
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/release-version.py "$VERSION_TAG"
+          else
+            python3 tools/release-version.py "$VERSION_TAG"
+          fi
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev pkg-config xvfb xauth
       - run: rustup update stable --no-self-update
@@ -40,3 +63,55 @@ jobs:
             target/release/rustyegg.exe
             target/RustyEgg-macOS.zip
             target/RustyEgg-linux-x86_64.tar.gz
+
+  release:
+    needs: desktop
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && github.event.created) ||
+      (github.event_name == 'workflow_dispatch' && inputs.preview_tag != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION_TAG: ${{ inputs.preview_tag || github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: RustyEgg-*
+          path: builds
+          merge-multiple: true
+      - name: Prepare and check release assets
+        run: |
+          set -euo pipefail
+          version=${VERSION_TAG#v}
+          mkdir dist
+          exe="dist/RustyEgg-$version-Windows-x86_64.exe"
+          linux="dist/RustyEgg-$version-Linux-x86_64.tar.gz"
+          mac="dist/RustyEgg-$version-macOS-universal.zip"
+          mv builds/release/rustyegg.exe "$exe"
+          mv builds/RustyEgg-linux-x86_64.tar.gz "$linux"
+          mv builds/RustyEgg-macOS.zip "$mac"
+          file "$exe" | grep 'PE32+.*x86-64'
+          tar -xOf "$linux" rustyegg > linux-elf
+          file linux-elf | grep 'ELF 64-bit.*x86-64'
+          unzip -tq "$mac"
+          unzip -p "$mac" RustyEgg.app/Contents/Info.plist | grep -F "<key>CFBundleShortVersionString</key><string>$version</string>"
+          sha256sum dist/*
+      - name: Upload rehearsal files
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Release-preview
+          path: dist/*
+          if-no-files-found: error
+      - name: Publish the tested binaries
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$VERSION_TAG" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$VERSION_TAG" dist/* --verify-tag --generate-notes \
+            --title "RustyEgg ${VERSION_TAG#v}" \
+            --notes "Windows x64, Linux x86-64 and universal macOS builds. The macOS app is ad hoc signed and is not notarised."
