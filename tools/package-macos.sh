@@ -9,7 +9,7 @@ done
 app=target/RustyEgg.app
 mkdir -p "$app/Contents/MacOS"
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/rustyegg -output "$app/Contents/MacOS/RustyEgg"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/RustyEgg"
+lipo "$app/Contents/MacOS/RustyEgg" -verify_arch arm64 x86_64
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
