@@ -1,0 +1,42 @@
+name: Desktop builds
+on: [workflow_dispatch, push, pull_request]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev pkg-config xvfb xauth
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Launch the desktop app
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a python3 tools/smoke.py
+          else
+            python3 tools/smoke.py
+          fi
+      - if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          bash tools/package-macos.sh
+      - if: runner.os == 'Linux'
+        run: tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RustyEgg-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            target/release/rustyegg.exe
+            target/RustyEgg-macOS.zip
+            target/RustyEgg-linux-x86_64.tar.gz

@@ -1,0 +1,954 @@
+pub type HighScores = [u8; 160];
+
+#[derive(Clone)]
+pub struct Game {
+    desktop_keyboard: bool,
+    cycles: u64,
+    pub step_ms: u16,
+    pub sound_offsets: Vec<u16>,
+    first_update: bool,
+    irq_delay_ms: u16,
+    bonus_remainder: u64,
+    movement_audio: bool,
+    bonus_audio: bool,
+    pub m: Box<[u8]>,
+    a: u8,
+    x: u8,
+    y: u8,
+    sp: u8,
+    c: bool,
+    z: bool,
+    n: bool,
+    block: u16,
+    pub keys: Vec<u8>,
+    tone_queue: std::collections::VecDeque<u16>,
+    pub sounds: Vec<[u8; 8]>,
+    vdu: Vec<u8>,
+    cursor: (usize, usize),
+    ink: u8,
+    bounds: (usize, usize, usize, usize),
+    pub name: Option<String>,
+    initial_scores: Option<HighScores>,
+    scores_changed: bool,
+    initial_keys: Option<[u8; 5]>,
+    keys_changed: bool,
+    #[cfg(test)]
+    transitions: bool,
+    #[cfg(test)]
+    late: Option<(usize, usize)>,
+    prompt_wait: u8,
+    pub ticks: usize,
+}
+include!("logic.rs");
+
+impl Game {
+    pub fn desktop() -> Self {
+        Self {
+            desktop_keyboard: true,
+            ..Self::boot()
+        }
+    }
+    pub fn boot() -> Self {
+        let mut m = vec![0; 65536].into_boxed_slice();
+        m[..0x3000].copy_from_slice(include_bytes!("../assets/data.bin"));
+        m[0x4b] = 8;
+        // BASIC leaves these bytes at &29AB. A hen-free round skips their initialisation.
+        m[0x400..0x402].copy_from_slice(&[10, 9]);
+        m[0x8000..0x8080].copy_from_slice(include_bytes!("../assets/keys.bin"));
+        Self {
+            desktop_keyboard: false,
+            cycles: 0,
+            step_ms: 30,
+            sound_offsets: vec![],
+            first_update: true,
+            irq_delay_ms: 0,
+            bonus_remainder: 0,
+            movement_audio: false,
+            bonus_audio: false,
+            m,
+            a: 1,
+            x: 255,
+            y: 8,
+            sp: 255,
+            c: false,
+            z: false,
+            n: false,
+            block: 0x29ab,
+            keys: vec![],
+            tone_queue: Default::default(),
+            sounds: vec![],
+            vdu: vec![],
+            cursor: (0, 0),
+            ink: 7,
+            bounds: (0, 0, 159, 255),
+            name: None,
+            initial_scores: None,
+            scores_changed: false,
+            initial_keys: None,
+            keys_changed: false,
+            #[cfg(test)]
+            transitions: false,
+            #[cfg(test)]
+            late: None,
+            prompt_wait: 0,
+            ticks: 0,
+        }
+    }
+    pub fn restore_keys_on_boot(&mut self, keys: [u8; 5]) {
+        self.initial_keys = Some(keys);
+    }
+    pub fn take_completed_keys(&mut self) -> Option<[u8; 5]> {
+        std::mem::take(&mut self.keys_changed).then(|| std::array::from_fn(|i| !self.m[0x61 + i]))
+    }
+    pub fn restore_scores_on_boot(&mut self, scores: HighScores) {
+        self.initial_scores = Some(scores);
+    }
+    pub fn take_completed_scores(&mut self) -> Option<&HighScores> {
+        std::mem::take(&mut self.scores_changed).then(|| self.m[0x430..0x4d0].try_into().unwrap())
+    }
+    pub fn entering_name(&self) -> bool {
+        self.block == 0xfff1 && self.a == 0
+    }
+    pub fn echo_name(&mut self, text: &str) {
+        let cursor = self.cursor;
+        for byte in text.bytes().chain(std::iter::repeat(b' ')).take(8) {
+            self.write(byte);
+        }
+        self.cursor = cursor;
+    }
+    fn nz(&mut self, v: u8) -> u8 {
+        self.n = v >= 128;
+        self.z = v == 0;
+        v
+    }
+    fn compare(&mut self, a: u8, b: u8) {
+        self.c = a >= b;
+        self.nz(a.wrapping_sub(b));
+    }
+    fn add(&mut self, v: u8) {
+        let sum = self.a as u16 + v as u16 + self.c as u16;
+        self.c = sum > 255;
+        self.a = self.nz(sum as u8);
+    }
+    fn shift(&mut self, v: u8, right: bool, rotate: bool) -> u8 {
+        let carry = rotate && self.c;
+        self.c = if right { v & 1 != 0 } else { v >= 128 };
+        self.nz(if right { v >> 1 } else { v << 1 | carry as u8 })
+    }
+    fn ptr(&self, i: usize) -> usize {
+        self.m[i] as usize + 256 * self.m[i + 1] as usize
+    }
+    fn push(&mut self, b: u8) {
+        self.m[256 + self.sp as usize] = b;
+        self.sp = self.sp.wrapping_sub(1);
+    }
+    fn pop(&mut self) -> u8 {
+        self.sp = self.sp.wrapping_add(1);
+        self.m[256 + self.sp as usize]
+    }
+    fn call(&mut self, v: u16) {
+        self.push((v >> 8) as u8);
+        self.push(v as u8);
+    }
+    fn resume(&mut self) -> u16 {
+        let lo = self.pop();
+        u16::from_le_bytes([lo, self.pop()]) + 1
+    }
+    fn write(&mut self, b: u8) {
+        self.vdu.push(b);
+        let v = &self.vdu;
+        let len = match v[0] {
+            17 | 22 => 2,
+            18 | 31 => 3,
+            19 | 25 => 6,
+            23 => 10,
+            24 => 9,
+            28 | 29 => 5,
+            _ => 1,
+        };
+        if v.len() < len {
+            return;
+        }
+        match v[0] {
+            22 | 26 => {
+                self.bounds = (0, 0, 159, 255);
+                if v[0] == 22 {
+                    self.m[0x3000..0x8000].fill(0);
+                }
+            }
+            24 => {
+                let coord = |i| u16::from_le_bytes([v[i], v[i + 1]]) as usize;
+                self.bounds = (
+                    coord(1) / 8,
+                    255 - coord(7) / 4,
+                    coord(5) / 8,
+                    255 - coord(3) / 4,
+                );
+            }
+            16 => {
+                let (left, top, right, bottom) = self.bounds;
+                for y in top..=bottom {
+                    let base = 0x3000 + y / 8 * 640 + y % 8;
+                    for x in left / 2..=right / 2 {
+                        self.m[base + x * 8] = 0;
+                    }
+                }
+            }
+            18 => self.ink = v[2],
+            25 => {
+                self.cursor = (
+                    (v[2] as usize + 256 * v[3] as usize) / 8,
+                    255 - (v[4] as usize + 256 * v[5] as usize) / 4,
+                )
+            }
+            13 => self.cursor.0 = 0,
+            10 => self.cursor.1 += 8,
+            32..=127 => {
+                let font = include_bytes!("../assets/font.bin");
+                let (x, y) = self.cursor;
+                for r in 0..8 {
+                    for k in 0..8 {
+                        if x + k >= 160 || y + r >= 256 {
+                            continue;
+                        }
+                        let offset = 0x3000 + (y + r) / 8 * 640 + (x + k) / 2 * 8 + (y + r) % 8;
+                        let mask = 0xaa >> ((x + k) % 2);
+                        let mut ink = 0;
+                        if font[(b as usize - 32) * 8 + r] & (128 >> k) != 0 {
+                            for i in 0..4 {
+                                ink |= ((self.ink >> i) & 1) << (2 * i + 1);
+                            }
+                        }
+                        self.m[offset] = (self.m[offset] & !mask) | (ink >> ((x + k) % 2));
+                    }
+                }
+                self.cursor.0 += 8;
+            }
+            _ => {}
+        }
+        self.vdu.clear();
+    }
+    pub fn step(&mut self) {
+        // MOS serialises non-flushing notes. Keep simulation independent of audio output.
+        let mut elapsed = self.step_ms;
+        self.step_ms = 30;
+        self.sound_offsets.clear();
+        while let Some(duration) = self.tone_queue.front_mut() {
+            if *duration > elapsed {
+                *duration -= elapsed;
+                break;
+            }
+            elapsed -= *duration;
+            self.tone_queue.pop_front();
+        }
+        if self.prompt_wait > 0 {
+            self.prompt_wait -= 1;
+            return;
+        }
+        let start = self.cycles;
+        let playing = self.block == 0x29dd;
+        let bonus = matches!(self.block, 0x2a0a | 0x2a2c);
+        let mut wait_ms = 0;
+        let mut presentation = 0u64;
+        loop {
+            let p = self.block;
+            // &2B29 seeds complemented INKEY codes. &0959 commits Jump last.
+            if p == 0x2b40
+                && let Some(keys) = self.initial_keys.take()
+            {
+                self.m[0x61..0x66].copy_from_slice(&keys.map(|k| !k));
+            }
+            if p == 0x959 {
+                self.keys_changed = true;
+            }
+            // &2796 seeds the table. &293E returns after the entire name is copied.
+            if p == 0x2b40
+                && let Some(scores) = self.initial_scores.take()
+            {
+                self.m[0x430..0x4d0].copy_from_slice(&scores);
+            }
+            if p == 0x293e {
+                self.scores_changed = true;
+            }
+
+            #[cfg(test)]
+            if matches!(p, 0x2c80 | 0x2b94 | 0x29ca) && self.ticks == 0 {
+                let expected = std::fs::read(format!("tests/fixtures/menu-{p:x}.bin")).unwrap();
+                let errors: Vec<_> = self.m[0x3000..0x8000]
+                    .iter()
+                    .zip(expected)
+                    .enumerate()
+                    .filter(|(_, (a, b))| **a != *b)
+                    .collect();
+                assert!(
+                    errors.is_empty(),
+                    "{p:x} {} differences {:?}",
+                    errors.len(),
+                    &errors[..errors.len().min(8)]
+                );
+            }
+            #[cfg(test)]
+            if self.transitions {
+                if p == 0x29f5 && self.ticks == 1 {
+                    self.m[0x4f] = 1;
+                }
+                if p == 0x29ff && self.ticks >= 2 {
+                    self.m[0x39] = 0;
+                    self.m[0x3d] = 1;
+                }
+            }
+            #[cfg(test)]
+            if let Some((section, age)) = self.late.as_mut() {
+                match p {
+                    0x29cf => {
+                        if let Some(&level) = [8, 16, 24, 32, 255].get(*section) {
+                            self.m[0x50] = level;
+                        }
+                        *section += 1;
+                        *age = 0;
+                    }
+                    0x1e63 => {
+                        *age += 1;
+                        self.m[0x60] = match *age {
+                            0..40 => 1,
+                            40..60 => 17,
+                            _ => 2,
+                        };
+                    }
+                    0x29f5 if *age >= 100 && *section <= 4 => self.m[0x4f] = 1,
+                    0x29ff if *section == 5 => {
+                        self.m[0x39] = 0;
+                        self.m[0x3d] = 1;
+                    }
+                    _ => {}
+                }
+            }
+            if p == 0x1b10 {
+                // OSWORD 3 polls the 100 Hz clock. Busy updates can miss the third interrupt.
+                // Work continues between the clock interrupts. A late reset
+                // shortens the next wait until an entire centisecond is missed.
+                let previous = self.irq_delay_ms;
+                let work_ms = ((self.cycles - start) * 108 / 200000) as u16 + previous;
+                let duration = if self.first_update {
+                    10
+                } else {
+                    work_ms.max(30)
+                };
+                self.irq_delay_ms = duration % 10;
+                wait_ms = duration - previous;
+                self.first_update = false;
+            }
+            if p == 0x2e9c {
+                self.first_update = true;
+                self.irq_delay_ms = 0;
+            }
+            self.block = match p {
+                0x2ae0 => 0x2b15,
+                // &2C5E burns 65,536 inner iterations per unit. MOS IRQs
+                // extend this to 172 ms in the 3 and 20 unit reference waits.
+                0x2c5e => {
+                    // &2C5E takes longer with active sound envelopes in the MOS IRQ.
+                    let after_bonus = self.bonus_audio && self.a == 3;
+                    let duration = if after_bonus {
+                        529
+                    } else {
+                        u16::from(self.a) * 172
+                    };
+                    let overhead = if after_bonus { 1074 } else { 1045 };
+                    let draw =
+                        (presentation + (self.cycles - start) * overhead / 1000 + 1000) / 2000;
+                    let ms = duration + draw as u16;
+                    self.step_ms = if after_bonus {
+                        let base = ms + 9;
+                        if self.movement_audio {
+                            ((u64::from(base) * 1024 + 500) / 1000) as u16
+                        } else {
+                            base
+                        }
+                    } else {
+                        ms
+                    };
+                    self.bonus_audio = false;
+                    self.x = 0;
+                    self.y = 0;
+                    self.m[0x8a] = self.nz(0);
+                    self.block = self.resume();
+                    return;
+                }
+                0xffee => {
+                    if self.vdu.is_empty() && self.ticks > 0 {
+                        presentation += match self.a {
+                            16 => 1180000,
+                            32..=127 => 10400,
+                            _ => 194,
+                        };
+                    }
+                    self.write(self.a);
+                    self.resume()
+                }
+                0xfff4 => {
+                    match self.a {
+                        129 => {
+                            self.y = if self.keys.contains(&!self.x) { 255 } else { 0 };
+                            self.x = self.y;
+                            self.cycles += 224;
+                        }
+                        121 => {
+                            self.x = if self.keys.contains(&(self.x & 127)) {
+                                255
+                            } else {
+                                0
+                            }
+                        }
+                        122 => self.x = self.keys.first().copied().unwrap_or(255),
+                        172 => {
+                            self.x = 0;
+                            self.y = 0x80;
+                        }
+                        _ => {}
+                    }
+                    self.resume()
+                }
+                0xfff1 => {
+                    let addr = self.x as usize + 256 * self.y as usize;
+                    match self.a {
+                        3 => {
+                            self.m[addr] = 3;
+                            self.m[addr + 1] = 0;
+                        }
+                        7 => {
+                            let note: [u8; 8] = self.m[addr..addr + 8].try_into().unwrap();
+                            if note[0] & 3 == 3 {
+                                self.movement_audio = note[2] == 1;
+                                if note[0] & 16 != 0 {
+                                    self.tone_queue.clear();
+                                }
+                                if self.tone_queue.len() >= 6 {
+                                    self.step_ms = self.tone_queue[0];
+                                    return;
+                                }
+                                let flush = note[0] & 16 != 0;
+                                let launch = if flush && playing {
+                                    (self.cycles - start).div_ceil(2000) as u16
+                                } else {
+                                    0
+                                };
+                                self.tone_queue.push_back(
+                                    note[6] as u16 * 50 + launch - if flush { 10 } else { 0 },
+                                );
+                            }
+                            let offset = if wait_ms > 0 {
+                                wait_ms
+                            } else if playing || bonus {
+                                (self.cycles - start).div_ceil(2000) as u16
+                            } else {
+                                0
+                            };
+                            // The first step begins partway through a MOS clock period.
+                            self.sound_offsets
+                                .push(offset + if self.first_update && playing { 3 } else { 0 });
+                            self.sounds.push(note);
+                            self.cycles += 645;
+                        }
+                        0 => {
+                            let Some(name) = self.name.take() else { return };
+                            let dst = self.ptr(addr);
+                            self.y = name.len().min(self.m[addr + 2] as usize) as u8;
+                            self.m[dst..dst + self.y as usize]
+                                .copy_from_slice(&name.as_bytes()[..self.y as usize]);
+                            self.m[dst + self.y as usize] = 13;
+                            self.c = false;
+                        }
+                        _ => {}
+                    }
+                    self.resume()
+                }
+                // &099D already rejected duplicates and H. Modern keyboards
+                // need no BBC row/column collision check at &09BB.
+                0x9b8 if self.desktop_keyboard && self.y == 0 => {
+                    self.m[0x8d] = 0;
+                    advance(self, p)
+                }
+                _ => advance(self, p),
+            };
+            if self.block == 0x2a0a {
+                self.step_ms = wait_ms.max(1);
+                self.bonus_remainder = 0;
+                self.bonus_audio = true;
+                return;
+            }
+            // Return to &2A2C after SOUND. Yield so individual score
+            // changes and flush commands remain visible during the countdown.
+            if bonus && ((p == 0xfff1 && self.block == 0x2a2c) || self.block == 0x2a30) {
+                let irq = if self.movement_audio { 11004 } else { 10744 };
+                self.bonus_remainder += (self.cycles - start) * irq;
+                self.step_ms = (self.bonus_remainder / 20000000) as u16;
+                self.bonus_remainder %= 20000000;
+                return;
+            }
+            // &0903 to &0926 took 1,503,084 cycles on the reference MOS.
+            if self.block == 0x926 {
+                self.prompt_wait = 24;
+                return;
+            }
+            if self.block == 0x29dd {
+                if playing && wait_ms != 0 {
+                    self.step_ms = wait_ms;
+                } else if !playing {
+                    self.step_ms = ((self.cycles - start + 1000) / 2000).max(1) as u16;
+                }
+                self.ticks += 1;
+                return;
+            }
+            let used = self.cycles - start;
+            if !playing && used >= 60000 && matches!(p, 0x2c64 | 0x2db7 | 0xfff4) {
+                self.step_ms = ((used + presentation) / 2000).max(30) as u16;
+                return;
+            }
+            if used > 3000000 || (used > 60000 && p == 0xfff4 && self.keys.contains(&0x54)) {
+                return;
+            }
+        }
+    }
+}
+#[test]
+fn replay() {
+    check_replay(false);
+}
+#[test]
+fn transitions() {
+    check_replay(true);
+}
+#[cfg(test)]
+fn check_replay(transitions: bool) {
+    let data = std::fs::read(if transitions {
+        "tests/fixtures/transitions.bin"
+    } else {
+        "tests/fixtures/game.bin"
+    })
+    .unwrap();
+    let mut g = Game::boot();
+    g.transitions = transitions;
+    for i in 0..500 {
+        g.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        g.step();
+        if g.ticks != 0 {
+            break;
+        }
+    }
+    assert_eq!(g.ticks, 1, "{:04x}", g.block);
+    let count = if transitions { 35 } else { 356 };
+    assert_eq!(data.len(), count * 21584);
+    let times: Vec<_> = include_str!("../tests/fixtures/audio.csv")
+        .lines()
+        .filter(|l| l.starts_with("tick,"))
+        .map(|l| l.split(",").nth(2).unwrap().parse::<u64>().unwrap())
+        .collect();
+    let mut elapsed_ms = 0u64;
+    for (i, f) in data.as_chunks::<21584>().0.iter().enumerate() {
+        if !transitions {
+            let diff = (elapsed_ms * 500).abs_diff(times[i]);
+            assert!(
+                diff <= 1500,
+                "tick {i} timed at {elapsed_ms} ms, error {diff} samples"
+            );
+        }
+        let actual = [&g.m[32..112], &g.m[1024..2048], &g.m[0x3000..0x8000]].concat();
+        let diff: Vec<_> = actual
+            .iter()
+            .zip(f)
+            .enumerate()
+            .filter(|(j, (a, b))| (*j < 120 || *j >= 592) && a != b)
+            .take(12)
+            .collect();
+        assert!(diff.is_empty(), "tick {i} {diff:?}");
+        let key = match i + 1 {
+            0..35 => 1,
+            35..55 => 17,
+            55..90 => 2,
+            90..150 => 10,
+            150..240 => 1,
+            _ => 10,
+        };
+        if i + 1 < count {
+            g.keys.clear();
+            for (j, k) in [0x67, 0x66, 0x61, 0x41, 0x62].into_iter().enumerate() {
+                if !transitions && key & (1 << j) != 0 {
+                    g.keys.push(k);
+                }
+            }
+            for _ in 0..500 {
+                g.step();
+                elapsed_ms += u64::from(g.step_ms);
+
+                if g.ticks == i + 2 {
+                    break;
+                }
+            }
+            assert_eq!(g.ticks, i + 2);
+        }
+    }
+    if transitions {
+        return;
+    }
+    assert_eq!(
+        g.sounds.concat(),
+        include_bytes!("../tests/fixtures/sounds.bin").as_slice()
+    );
+}
+
+#[test]
+fn high_score_entry() {
+    let mut g = Game::boot();
+    for i in 0..500 {
+        g.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        g.step();
+        if g.ticks != 0 {
+            break;
+        }
+    }
+    g.keys.clear();
+    g.m[0x20] = 1;
+    g.m[0x28] = 9;
+    g.m[0x4f] = 1;
+    for _ in 0..500 {
+        g.step();
+        if g.entering_name() {
+            break;
+        }
+    }
+    assert!(g.entering_name());
+    let before = g.m[0x3000..0x8000].to_vec();
+    g.echo_name("RUSTY");
+    assert!(g.m[0x3000..0x8000] != before);
+    g.name = Some("RUSTY".into());
+    g.step();
+    assert_eq!(&g.m[0x438..0x440], b"RUSTY   ");
+}
+
+#[test]
+fn four_player_rotation() {
+    let mut g = Game::boot();
+    for i in 0..500 {
+        g.keys = if i < 20 { vec![0x51] } else { vec![0x12] };
+        g.step();
+        if g.ticks != 0 {
+            break;
+        }
+    }
+    assert_eq!(g.m[0x5e], 4);
+    g.keys.clear();
+    for player in 0..4 {
+        assert_eq!(g.m[0x5d], player);
+        g.m[0x4f] = 1;
+        let tick = g.ticks;
+        for _ in 0..500 {
+            g.step();
+            if g.ticks > tick {
+                break;
+            }
+        }
+        assert_eq!(g.ticks, tick + 1);
+    }
+    assert_eq!(g.m[0x5d], 0);
+    assert_eq!(&g.m[0x20..0x24], &[4; 4]);
+}
+
+#[test]
+fn desktop_wasd_remapping() {
+    let mut g = Game::desktop();
+    for _ in 0..20 {
+        g.step();
+        if g.block == 0x2db7 {
+            break;
+        }
+    }
+    g.keys = vec![0x46];
+    for _ in 0..20 {
+        g.step();
+        if g.block == 0x903 || g.m[0x28] == 0x54 {
+            break;
+        }
+    }
+    g.keys.clear();
+    for _ in 0..32 {
+        g.step();
+    }
+    // Up, Down, duplicate Down, reserved Hold, Left, Right, Jump.
+    for (code, count) in [
+        (0x21, 1),
+        (0x51, 2),
+        (0x51, 2),
+        (0x54, 2),
+        (0x41, 3),
+        (0x32, 4),
+        (0x62, 5),
+    ] {
+        g.keys = vec![code];
+        g.step();
+        g.keys.clear();
+        g.step();
+        assert_eq!(g.m[0x60], count, "after key {code:x}");
+        if count < 5 {
+            assert!(g.take_completed_keys().is_none());
+        }
+    }
+    let bindings = g.take_completed_keys().unwrap();
+    assert_eq!(bindings, [0x32, 0x41, 0x51, 0x21, 0x62]);
+    assert!(g.take_completed_keys().is_none());
+    let mut g = Game::desktop();
+    g.restore_keys_on_boot(bindings);
+    g.step();
+    // MOS INKEY stores complemented key numbers.
+    assert_eq!(&g.m[0x61..0x66], &[!0x32, !0x41, !0x51, !0x21, !0x62]);
+    for i in 0..500 {
+        g.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        g.step();
+        if g.ticks > 0 {
+            break;
+        }
+    }
+    assert_eq!(g.ticks, 1);
+    g.keys = vec![0x51];
+    g.step();
+    assert_eq!(g.m[0x60], 4, "S must set Down during gameplay");
+}
+
+#[test]
+fn redefine_keys() {
+    for held in [false, true] {
+        let mut g = Game::boot();
+        for _ in 0..20 {
+            g.step();
+            if g.block == 0x2db7 {
+                break;
+            }
+        }
+        g.keys = vec![0x46];
+        for _ in 0..20 {
+            g.step();
+            if g.block == 0x903 || g.m[0x28] == 0x54 {
+                break;
+            }
+        }
+        if !held {
+            g.keys.clear();
+        }
+        for _ in 0..32 {
+            g.step();
+        }
+        g.keys.clear();
+        let (capture, keys): (&[u8], &[u8]) = if held {
+            (
+                include_bytes!("../tests/fixtures/held-keys.bin"),
+                &[0x21, 0x51, 0x41, 0x32, 0x62, 0x49],
+            )
+        } else {
+            (
+                include_bytes!("../tests/fixtures/tap-keys.bin"),
+                &[0x10, 0x41, 0x36, 0x37, 0x62],
+            )
+        };
+        assert_eq!(&g.m[0x60..0x66], &capture[..6]);
+        for (index, &code) in keys.iter().enumerate() {
+            g.keys = vec![code];
+            g.step();
+            g.keys.clear();
+            g.step();
+            assert_eq!(
+                &g.m[0x60..0x66],
+                &capture[(index + 1) * 6..(index + 2) * 6],
+                "key {code:x} after held={held}"
+            );
+        }
+    }
+}
+
+#[test]
+fn natural_level_progression() {
+    let input = std::fs::read("tests/fixtures/route.bin").unwrap();
+    let trace = std::fs::read("tests/fixtures/route-reference.bin").unwrap();
+    let mut diffs = trace.as_chunks::<3>().0.iter();
+    let mut frame = vec![0u8; 21112];
+    let mut g = Game::boot();
+    for i in 0..500 {
+        g.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        g.step();
+        if g.ticks > 0 {
+            break;
+        }
+    }
+    let mut compared = 0;
+    let mut native_ms = 0u64;
+    let mut timeline = Vec::new();
+    let oracle: Vec<u64> = std::fs::read_to_string("tests/fixtures/route-cycles.csv")
+        .unwrap()
+        .lines()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    for i in 0..=input.len() {
+        let Some(first) = diffs.next() else { break };
+        for change in std::iter::once(first).chain(diffs.by_ref()) {
+            let index = u16::from_le_bytes([change[0], change[1]]);
+            if index == 65535 {
+                break;
+            }
+            frame[index as usize] = change[2];
+        }
+        let actual = [
+            &g.m[32..112],
+            &g.m[1024..1064],
+            &g.m[1536..2048],
+            &g.m[0x3000..0x8000],
+        ]
+        .concat();
+        if let Some(j) = actual.iter().zip(&frame).position(|(a, b)| a != b) {
+            panic!(
+                "tick {i}, level {} byte {j} expected {} got {}",
+                g.m[80], frame[j], actual[j]
+            );
+        }
+        timeline.push((native_ms, oracle[i], g.m[80], g.m[32], g.sounds.len()));
+        compared += 1;
+        if i == input.len() {
+            break;
+        }
+        g.keys.clear();
+        for (j, k) in [0x67, 0x66, 0x61, 0x41, 0x62].into_iter().enumerate() {
+            if input[i] & (1 << j) != 0 {
+                g.keys.push(k);
+            }
+        }
+        for _ in 0..500 {
+            g.step();
+            native_ms += u64::from(g.step_ms);
+            if g.ticks == i + 2 {
+                break;
+            }
+        }
+        assert_eq!(g.ticks, i + 2);
+    }
+    println!("Compared {compared} frames, reached level {}", g.m[80] + 1);
+    assert_eq!(compared, input.len() + 1);
+    assert_eq!(compared, oracle.len());
+    let max_us = timeline
+        .iter()
+        .map(|&(ms, cycles, ..)| (ms * 2000).abs_diff(cycles) / 2)
+        .max()
+        .unwrap();
+    println!("Full route maximum drift {max_us} microseconds");
+    assert!(max_us < 20000, "drift exceeded one 50 Hz refresh");
+    if std::env::var_os("RUSTYEGG_REPORT").is_some() {
+        let data = timeline
+            .iter()
+            .map(|(ms, cycles, level, lives, sounds)| {
+                format!("{ms},{cycles},{level},{lives},{sounds}\n")
+            })
+            .collect::<String>();
+        std::fs::write("route-timing.csv", data).unwrap();
+    }
+    let expected = std::fs::read("tests/fixtures/route-sounds.bin").unwrap();
+    let notes = g.sounds.concat();
+    assert_eq!(notes.len(), expected.len());
+    for (j, (n, e)) in notes.iter().zip(expected).enumerate() {
+        assert_eq!(*n, e, "sound byte {j}");
+    }
+    assert_eq!(g.m[80], 8);
+    assert_eq!(g.m[32], 9);
+    assert_eq!(notes.len(), 6107 * 8);
+}
+
+#[test]
+fn bonus_cadence() {
+    let mut game = Game::boot();
+    for i in 0..500 {
+        game.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        game.step();
+        if game.ticks > 0 {
+            break;
+        }
+    }
+    game.keys.clear();
+    for level in 0..8 {
+        game.m[0x39] = 0;
+        game.step();
+        assert_eq!(game.block, 0x2a0a);
+        let mut bonus = 0u64;
+
+        for _ in 0..300 {
+            game.step();
+            bonus += u64::from(game.step_ms);
+            if game.block == 0x2a30 {
+                break;
+            }
+        }
+
+        let mut redraw = 0u64;
+        for _ in 0..100 {
+            game.step();
+            redraw += u64::from(game.step_ms);
+            if game.block == 0x29dd {
+                break;
+            }
+        }
+        assert_eq!(game.m[0x50], level + 1);
+        let time = |address: &str| -> u64 {
+            include_str!("../tests/fixtures/bonus.csv")
+                .lines()
+                .find_map(|row| {
+                    let mut cells = row.split(',');
+                    if cells.next()?.parse::<u8>().ok()? == level + 1 && cells.next()? == address {
+                        cells.next()?.parse().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap()
+        };
+        let bonus_end = time("2a30");
+        assert!(
+            (bonus * 2000).abs_diff(bonus_end - time("2a0a")) <= 4000,
+            "level {level} bonus duration"
+        );
+        assert!(
+            (redraw * 2000).abs_diff(time("29dd") - bonus_end) <= 6000,
+            "level {level} redraw duration"
+        );
+    }
+}
+#[test]
+fn later_rounds_and_wrap() {
+    let reference = std::fs::read("tests/fixtures/late.bin").unwrap();
+    let mut g = Game::boot();
+    g.late = Some((0, 0));
+    let frames = reference.as_chunks::<21112>().0;
+    for (i, expected) in frames.iter().enumerate() {
+        for j in 0..500 {
+            g.keys = if i == 0 {
+                if j < 20 { vec![0x51] } else { vec![0x12] }
+            } else {
+                vec![]
+            };
+            g.step();
+            if g.ticks > i {
+                break;
+            }
+        }
+        assert_eq!(g.ticks, i + 1);
+        let actual = [
+            &g.m[32..112],
+            &g.m[1024..1064],
+            &g.m[1536..2048],
+            &g.m[0x3000..0x8000],
+        ]
+        .concat();
+        if let Some(offset) = actual.iter().zip(expected).position(|(a, b)| a != b) {
+            panic!(
+                "tick {i} byte {offset} expected {} got {}",
+                expected[offset], actual[offset]
+            );
+        }
+    }
+    assert_eq!(g.late.unwrap().0, 6);
+    assert_eq!(g.m[0x50], 0);
+}

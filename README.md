@@ -1,0 +1,59 @@
+# RustyEgg
+
+A native Rust port of the BBC Micro Model B version of Chuckie Egg for
+Windows, Linux and macOS. All game data is embedded. Playing requires
+neither a disk image nor an emulator.
+
+* [Build, test and package the game](docs/BUILD.md)
+* [BBC Model B fidelity, routine map and verification results](docs/FIDELITY.md)
+* [Desktop builds and downloadable artifacts](https://github.com/NeedsCoffee/RustyEgg/actions/workflows/desktop.yml)
+
+With Rust and the platform prerequisites installed, run `cargo run --release --locked`.
+
+## Playing
+
+The opening lasts about 24 seconds. Press Escape to skip it and silence the intro audio. Press Space at the instructions,
+S at the high scores, then 1, 2, 3 or 4. Hold S until the prompt appears.
+Tap K to change keys. Holding it through the first scan assigns K to Up. For WASD, tap K and enter W, S, A, D, then Space. The desktop app skips
+the BBC keyboard matrix clash check at &09BB. H and duplicate keys remain
+unavailable. The original check still runs in emulator comparison tests.
+
+On Windows the game opens centred at the monitor's DPI scale without a
+console. Drag an edge or maximise the window to enlarge the picture.
+The game keeps its 5:4 aspect ratio. Close the window to exit.
+
+| Action | Default key |
+|---|---|
+| Left / right | comma / full stop |
+| Up / down | A / Z |
+| Jump | Space |
+| Hold | H |
+| Abort while holding | Escape |
+
+## User data
+
+Both INI files live in the following per-user directories.
+
+| Platform | Directory |
+|---|---|
+| Windows | `%LOCALAPPDATA%\RustyEgg` |
+| macOS | `~/Library/Application Support/RustyEgg` |
+| Linux | `$XDG_DATA_HOME/RustyEgg` or `~/.local/share/RustyEgg` |
+
+## Saved controls
+
+Choosing Jump completes the remap and saves all five controls to
+`keys.ini`. The next launch restores them.
+Closing the game during a remap leaves the previous file intact.
+To restore the defaults, close the game and rename or remove keys.ini.
+High scores are stored separately.
+
+## High scores
+
+Press Enter after typing your name to save the top ten automatically.
+The file is `highscores.ini`. Each ranked
+entry contains eight score digits, a comma and up to eight name characters.
+The game starts with the original A&F scores if the file is missing or
+invalid. Load and save errors appear in the window title. To reset the
+table, close the game and rename or remove the INI file.
+

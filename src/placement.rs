@@ -1,0 +1,75 @@
+use windows_sys::Win32::{
+    Foundation::RECT,
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+    UI::{HiDpi::*, WindowsAndMessaging::*},
+};
+
+pub fn enable_dpi_awareness() {
+    // Must precede creation of the first HWND.
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+fn bounds(work: RECT, dpi: u32, frame: (i32, i32)) -> (i32, i32, i32, i32) {
+    let w = work.right - work.left;
+    let h = work.bottom - work.top;
+    let unit = (128 * dpi as i32 / 96)
+        .min((w - frame.0) / 5)
+        .min((h - frame.1) / 4)
+        .max(1);
+    let width = unit * 5 + frame.0;
+    let height = unit * 4 + frame.1;
+    (
+        work.left + (w - width) / 2,
+        work.top + (h - height) / 2,
+        width,
+        height,
+    )
+}
+
+pub fn center(window: &minifb::Window) {
+    let hwnd = window.get_window_handle();
+    // The borrowed window owns the handle for the duration of these calls.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut outer = RECT::default();
+        let mut client = RECT::default();
+        if GetMonitorInfoW(monitor, &mut info) == 0
+            || GetWindowRect(hwnd, &mut outer) == 0
+            || GetClientRect(hwnd, &mut client) == 0
+        {
+            return;
+        }
+        let frame = (
+            outer.right - outer.left - client.right,
+            outer.bottom - outer.top - client.bottom,
+        );
+        let (x, y, w, h) = bounds(info.rcWork, GetDpiForWindow(hwnd), frame);
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            w,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[test]
+fn centered_client_scales_and_fits_work_area() {
+    let work = RECT {
+        left: -1920,
+        top: 40,
+        right: 0,
+        bottom: 1080,
+    };
+    assert_eq!(bounds(work, 144, (16, 40)), (-1448, 156, 976, 808));
+    assert_eq!(bounds(work, 192, (16, 40)), (-1593, 40, 1266, 1040));
+}

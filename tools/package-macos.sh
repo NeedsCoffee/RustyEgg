@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export MACOSX_DEPLOYMENT_TARGET=11.0
+for arch in aarch64 x86_64; do
+    cargo build --locked --release --target "$arch-apple-darwin"
+done
+
+app=target/RustyEgg.app
+mkdir -p "$app/Contents/MacOS"
+lipo -create target/{aarch64,x86_64}-apple-darwin/release/rustyegg -output "$app/Contents/MacOS/RustyEgg"
+lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/RustyEgg"
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>RustyEgg</string>
+    <key>CFBundleIdentifier</key><string>org.rustyegg.game</string>
+    <key>CFBundleName</key><string>RustyEgg</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+ditto -c -k --keepParent "$app" target/RustyEgg-macOS.zip

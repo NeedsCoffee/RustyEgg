@@ -1,0 +1,502 @@
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::{
+    collections::VecDeque,
+    sync::mpsc::{self, Sender},
+};
+
+#[derive(Default)]
+struct Voice {
+    queue: VecDeque<[u8; 8]>,
+    divider: u32,
+    remaining: u32,
+    envelope: usize,
+    stage: usize,
+    volume: i32,
+}
+impl Voice {
+    fn enqueue(&mut self, note: [u8; 8]) {
+        if note[0] & 16 != 0 {
+            self.queue.clear();
+            self.remaining = 0;
+            self.volume = 0;
+        }
+        self.queue.push_back(note);
+    }
+    fn service(&mut self, noise: bool) {
+        if self.remaining == 0 {
+            if let Some(note) = self.queue.pop_front() {
+                self.remaining = 5 * note[6] as u32 - u32::from(note[0] & 16 != 0);
+
+                self.stage = 0;
+                self.envelope = note[2] as usize;
+                self.volume = 1;
+
+                self.divider = if noise {
+                    u32::from(note[4] & 7)
+                } else {
+                    let bytes = include_bytes!("../assets/divisors.bin");
+                    let offset = note[4] as usize * 2;
+                    u16::from_le_bytes([bytes[offset], bytes[offset + 1]]) as u32
+                };
+            } else if self.volume == 0 {
+                return;
+            }
+        }
+        {
+            let env = &include_bytes!("../assets/envelopes.bin")[(self.envelope - 1) * 14..];
+            if self.remaining == 0 {
+                self.stage = 3;
+            }
+            let delta = env[8 + self.stage] as i8 as i32;
+            self.volume = (self.volume + delta).clamp(0, 127);
+            if self.stage < 2 {
+                // MOS &080B stores amplitude biased by -64. AL=126 peaks at +63.
+                let target = i32::from(env[12 + self.stage]) + 1;
+                if (delta > 0 && self.volume >= target) || (delta < 0 && self.volume <= target) {
+                    self.volume = target;
+                    self.stage += 1;
+                }
+            }
+        }
+        self.remaining = self.remaining.saturating_sub(1);
+    }
+}
+
+use crate::chip::Chip;
+struct Synth {
+    chip: Chip,
+    voices: [Voice; 4],
+    clock: usize,
+    pending: VecDeque<(usize, u8)>,
+    #[cfg(test)]
+    emitted: Vec<(usize, u8)>,
+    last_pitch_change: Option<usize>,
+}
+impl Synth {
+    fn new() -> Self {
+        Self {
+            chip: Chip::gameplay_start(),
+            voices: Default::default(),
+            clock: 1600,
+            pending: VecDeque::new(),
+            #[cfg(test)]
+            emitted: vec![],
+            last_pitch_change: None,
+        }
+    }
+    fn enqueue(&mut self, note: [u8; 8]) {
+        self.voices[3 - (note[0] & 3) as usize].enqueue(note);
+    }
+    fn service(&mut self) {
+        // Sample offsets from the 100 Hz IRQ. Starting notes incurs
+        // extra MOS buffer and pitch lookup work before the first write.
+        let mut offset = 0;
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            let attack = voice.remaining == 0 && !voice.queue.is_empty();
+            voice.service(i == 3);
+            if voice.envelope == 0 {
+                continue;
+            }
+            offset += match (i, attack) {
+                (3, true) => 250,
+                (3, false) => 160,
+                (_, true) if voice.envelope == 2 => 175,
+                (_, true)
+                    if self
+                        .last_pitch_change
+                        .is_some_and(|t| self.clock - t < 50000) =>
+                {
+                    230
+                }
+                (_, true) => 205,
+                (_, false) => 46,
+            };
+            let divider = voice.divider as u16;
+            if self.chip.periods[i] != divider {
+                if i == 0 {
+                    self.last_pitch_change = Some(self.clock);
+                }
+                self.pending.push_back((
+                    self.clock + offset,
+                    0x80 | (i as u8 * 32) | (divider as u8 & 15),
+                ));
+                if i != 3 {
+                    self.pending
+                        .push_back((self.clock + offset + 25, (divider >> 4) as u8));
+                    offset += 84;
+                } else {
+                    offset += 72;
+                }
+            }
+            let level = 15 - (voice.volume / 8) as u8;
+            if self.chip.attenuation[i] != level {
+                self.pending
+                    .push_back((self.clock + offset, 0x90 | (i as u8 * 32) | level));
+                offset += 30;
+            }
+        }
+    }
+    fn next(&mut self) -> f32 {
+        if self.clock.is_multiple_of(5000) {
+            self.service();
+        }
+        while self.pending.front().is_some_and(|e| e.0 <= self.clock) {
+            let write = self.pending.pop_front().unwrap();
+            #[cfg(test)]
+            self.emitted.push(write);
+            self.chip.write(write.1);
+        }
+        self.clock += 1;
+        self.chip.sample()
+    }
+}
+pub enum Command {
+    SkipIntro,
+    Begin,
+    Sound(u64, [u8; 8]),
+}
+
+// The service routine samples its queues once per centisecond. Input times
+// use the game clock. Device callback boundaries do not choose the IRQ.
+const SERVICE: usize = 5000;
+fn service_time(ms: u64) -> usize {
+    (ms as usize / 10 + 1) * SERVICE
+}
+
+struct Output {
+    synth: Synth,
+    queue: VecDeque<(usize, [u8; 8])>,
+    phase: u32,
+    rate: u32,
+}
+impl Output {
+    fn new(rate: u32) -> Self {
+        Self {
+            synth: Synth::new(),
+            queue: VecDeque::new(),
+            phase: 0,
+            rate,
+        }
+    }
+    fn schedule(&mut self, time: u64, note: [u8; 8]) {
+        self.queue.push_back((service_time(time), note));
+    }
+    fn sample(&mut self) -> f32 {
+        let mut sum = 0.;
+        let mut count = 0;
+        while self.phase < 500000 {
+            while self.queue.front().is_some_and(|v| v.0 <= self.synth.clock) {
+                self.synth.enqueue(self.queue.pop_front().unwrap().1);
+            }
+            sum += self.synth.next();
+            count += 1;
+            self.phase += self.rate;
+        }
+        self.phase -= 500000;
+        sum / count as f32
+    }
+}
+
+type Playback = (cpal::Stream, Sender<Command>);
+pub fn start() -> Result<Playback, Box<dyn std::error::Error>> {
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or("No audio output")?;
+    use cpal::SampleFormat::*;
+    let supported = device.default_output_config()?;
+    let config = supported.config();
+    match supported.sample_format() {
+        F32 => playback::<f32>(&device, config),
+        F64 => playback::<f64>(&device, config),
+        I8 => playback::<i8>(&device, config),
+        I16 => playback::<i16>(&device, config),
+        I32 => playback::<i32>(&device, config),
+        I64 => playback::<i64>(&device, config),
+        U8 => playback::<u8>(&device, config),
+        U16 => playback::<u16>(&device, config),
+        U32 => playback::<u32>(&device, config),
+        U64 => playback::<u64>(&device, config),
+        other => Err(format!("Unsupported output format {other}").into()),
+    }
+}
+
+fn playback<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+) -> Result<Playback, Box<dyn std::error::Error>> {
+    let rate = config.sample_rate.0;
+    let channels = config.channels as usize;
+    let (tx, rx) = mpsc::channel::<Command>();
+    if rate > 500000 {
+        return Err("Output rate exceeds the internal clock".into());
+    }
+    let mut output = Output::new(rate);
+    let mut running = false;
+    // Buffer one device callback plus the window input polling interval.
+    let mut preroll = 0;
+    let mut pcm: &[u8] = include_bytes!("../assets/intro.pcm");
+    let mut position = 0u64;
+    let stream = device.build_output_stream(
+        &config,
+        move |data: &mut [T], _| {
+            for command in rx.try_iter() {
+                match command {
+                    Command::SkipIntro => pcm = &[],
+                    Command::Begin => {
+                        running = true;
+                        preroll = data.len() / channels + rate as usize / 100;
+                    }
+                    Command::Sound(ms, note) => output.schedule(ms, note),
+                }
+            }
+            for frame in data.chunks_mut(channels) {
+                let index = (position / rate as u64) as usize;
+                if index < pcm.len() && index < 1192 * 480 {
+                    frame.fill(T::from_sample(pcm[index] as i8 as f32 / 128.0));
+                    position += 24000;
+                    continue;
+                }
+                if !running || preroll != 0 {
+                    preroll = preroll.saturating_sub(1);
+                    frame.fill(T::EQUILIBRIUM);
+                } else {
+                    frame.fill(T::from_sample(output.sample()));
+                }
+            }
+        },
+        |e| eprintln!("Audio output failed {e}"),
+        None,
+    )?;
+    stream.play()?;
+    Ok((stream, tx))
+}
+
+#[test]
+fn chip_waveform() {
+    assert_eq!(
+        include_bytes!("../tests/fixtures/alternate-chip-state.bin"),
+        include_bytes!("../assets/chip-state.bin")
+    );
+    for prefix in ["tests/fixtures/", "tests/fixtures/alternate-"] {
+        let pcm = std::fs::read(format!("{prefix}reference.f32")).unwrap();
+        let trace = std::fs::read_to_string(format!("{prefix}audio.csv")).unwrap();
+        let mut chip = Chip::gameplay_start();
+        let mut pos = 0;
+        for row in trace.lines() {
+            let fields: Vec<_> = row.split(',').collect();
+            let end = fields[2].parse::<usize>().unwrap();
+            while pos < end {
+                let expected = f32::from_le_bytes(pcm[pos * 4..pos * 4 + 4].try_into().unwrap());
+                assert_eq!(chip.sample(), expected, "{prefix} sample {pos}");
+                pos += 1;
+            }
+            if fields[0] == "write" {
+                chip.write(fields[3].parse().unwrap());
+            }
+        }
+        assert_eq!(pos * 4, pcm.len());
+    }
+}
+
+#[test]
+fn mos_timing() {
+    let mut synth = Synth::new();
+
+    let mut events = Vec::new();
+    let mut expected = Vec::new();
+    for row in include_str!("../tests/fixtures/audio.csv").lines() {
+        let fields: Vec<_> = row.split(',').collect();
+        let end = fields[2].parse::<usize>().unwrap();
+        while synth.clock < end + 1600 {
+            if synth.clock.is_multiple_of(5000) {
+                synth.service();
+                events.extend(synth.pending.iter().map(|(t, b)| (t - 1600, *b)));
+                while let Some((_, b)) = synth.pending.pop_front() {
+                    synth.chip.write(b);
+                }
+            }
+            synth.clock += 1;
+        }
+        if fields[0] == "sound" {
+            synth.enqueue(
+                include_bytes!("../tests/fixtures/sounds.bin")
+                    .as_chunks::<8>()
+                    .0[fields[3].parse::<usize>().unwrap()],
+            );
+        }
+        if fields[0] == "write" {
+            expected.push((end, fields[3].parse::<u8>().unwrap()));
+        }
+    }
+    let mut worst = 0;
+    for (i, (a, b)) in events.iter().zip(&expected).enumerate() {
+        assert_eq!(a.1, b.1, "event {i} {a:?} {b:?}");
+        worst = worst.max(a.0.abs_diff(b.0));
+    }
+    assert_eq!(events.len(), expected.len());
+    println!("maximum timing error {worst} samples");
+    assert!(worst <= 150);
+}
+
+#[test]
+fn native_sound_timing() {
+    check_native(false);
+}
+#[test]
+fn independent_replay() {
+    check_native(true);
+}
+#[cfg(test)]
+fn check_native(alternate: bool) {
+    let prefix = if alternate {
+        "tests/fixtures/alternate-"
+    } else {
+        "tests/fixtures/"
+    };
+    let trace = std::fs::read_to_string(format!("{prefix}audio.csv")).unwrap();
+    let frames = std::fs::read(format!("{prefix}game.bin")).unwrap();
+    let times: Vec<_> = trace
+        .lines()
+        .filter(|l| l.starts_with("tick,"))
+        .map(|l| l.split(',').nth(2).unwrap().parse::<u64>().unwrap())
+        .collect();
+    assert_eq!(times.len(), if alternate { 240 } else { 356 });
+    let mut max_tick = 0;
+
+    let mut game = rustyegg::game::Game::boot();
+    for i in 0..500 {
+        game.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        game.step();
+        if game.ticks > 0 {
+            break;
+        }
+    }
+    let mut output = Output::new(500000);
+    let mut scheduled = vec![];
+    let mut time = 0u64;
+    for _ in 0..1000 {
+        let key = if alternate {
+            [2, 18, 1, 9, 17, 1, 4, 2][(game.ticks - 1) / 30]
+        } else {
+            match game.ticks {
+                0..35 => 1,
+                35..55 => 17,
+                55..90 => 2,
+                90..150 => 10,
+                150..240 => 1,
+                _ => 10,
+            }
+        };
+        game.keys.clear();
+        for (j, k) in [0x67, 0x66, 0x61, 0x41, 0x62].into_iter().enumerate() {
+            if key & (1 << j) != 0 {
+                game.keys.push(k);
+            }
+        }
+        let last_tick = game.ticks;
+        game.step();
+        for (note, offset) in game.sounds.drain(..).zip(&game.sound_offsets) {
+            scheduled.push((time + u64::from(*offset), note));
+            output.schedule(time + u64::from(*offset), note);
+        }
+        time += u64::from(game.step_ms);
+        if game.ticks > last_tick {
+            let tick = game.ticks - 1;
+            max_tick = max_tick.max((time * 500).abs_diff(times[tick]));
+            if alternate {
+                let start = tick * 21584 + 1104;
+                assert!(
+                    game.m[0x3000..0x8000] == frames[start..start + 20480],
+                    "screen at {tick}"
+                );
+            }
+        }
+        if game.ticks == times.len() {
+            break;
+        }
+    }
+    let pcm = std::fs::read(format!("{prefix}reference.f32")).unwrap();
+    let mut squared = 0.;
+    let mut power = 0.;
+    let mut output_power = 0.;
+    for b in pcm.as_chunks::<4>().0 {
+        let expected = f64::from(f32::from_le_bytes(*b));
+        let actual = f64::from(output.sample());
+        squared += (actual - expected).powi(2);
+        power += expected * expected;
+        output_power += actual * actual;
+    }
+    let events: Vec<_> = output
+        .synth
+        .emitted
+        .into_iter()
+        .map(|(t, b)| (t - 1600, b))
+        .collect();
+    let mut worst = 0;
+    for (i, line) in trace
+        .lines()
+        .filter(|s| s.starts_with("write,"))
+        .enumerate()
+    {
+        let fields: Vec<_> = line.split(',').collect();
+        let sample = fields[2].parse::<usize>().unwrap();
+        let value = fields[3].parse::<u8>().unwrap();
+        assert_eq!(
+            events[i].1, value,
+            "event {i} expected at {sample} got {:?}",
+            events[i]
+        );
+        let diff = events[i].0.abs_diff(sample);
+        if diff > 150 {
+            println!("event {i} diff {diff}");
+        }
+        worst = worst.max(diff);
+    }
+    println!("max_tick {max_tick}");
+    assert_eq!(
+        events.len(),
+        trace.lines().filter(|l| l.starts_with("write,")).count()
+    );
+    assert!(max_tick < 1500);
+    let gain_db = 10. * (output_power / power).log10();
+    println!("RMS level difference {gain_db} dB");
+    assert!(gain_db.abs() < 0.01);
+    assert!(squared / power < 0.30);
+    for rate in [44100u32, 48000, 96000] {
+        let mut device = Output::new(rate);
+        for &(ms, note) in &scheduled {
+            device.schedule(ms, note);
+        }
+        let mut ref_energy = 0.;
+        let mut actual_energy = 0.;
+        let mut difference = 0.;
+        let frames = (pcm.len() / 4) as u64 * u64::from(rate) / 500000;
+        let mut previous = 0;
+        for frame in 1..=frames {
+            let end = (frame * 500000).div_ceil(u64::from(rate)) as usize;
+            let sum: f64 = pcm[previous * 4..end * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f64::from(f32::from_le_bytes(*b)))
+                .sum();
+            let reference = sum / (end - previous) as f64;
+            let value = f64::from(device.sample());
+            previous = end;
+            ref_energy += reference * reference;
+            actual_energy += value * value;
+            difference += (value - reference).powi(2);
+        }
+        let level = 10. * (actual_energy / ref_energy).log10();
+        let error = (difference / frames as f64).sqrt();
+        println!("{prefix} {rate} Hz, RMS error {error:.6}, gain {level:.5} dB");
+        assert!(level.abs() < 0.01 && error < 0.025);
+    }
+    println!(
+        "native worst {worst} RMS {} signal {} normalized {}",
+        (squared / (pcm.len() / 4) as f64).sqrt(),
+        (power / (pcm.len() / 4) as f64).sqrt(),
+        (squared / power).sqrt()
+    );
+    assert!(worst <= 150);
+}

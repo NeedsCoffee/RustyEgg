@@ -1,0 +1,115 @@
+# Building RustyEgg
+
+## From a clean checkout
+
+Install Git and [Rust using rustup](https://rustup.rs/), then follow the
+platform section below. Use the current stable toolchain. The project uses
+Rust 2024 and recent standard library APIs. The first build downloads the
+crates pinned by Cargo.lock. Keep the lockfile and the asset directories.
+
+```sh
+git clone https://github.com/NeedsCoffee/RustyEgg.git
+cd RustyEgg
+rustup toolchain install stable
+rustup default stable
+rustc --version
+cargo --version
+```
+
+Access to the private repository is required. If using a source ZIP,
+extract it and open a terminal in the directory containing Cargo.toml.
+Run all commands from that directory. Build output goes into target/
+unless CARGO_TARGET_DIR is set. The packaging scripts expect the default.
+The original SSD, ROMs, Node.js, Python and jsbeeb are unnecessary for
+building or playing. Only the optional launch check uses Python 3.
+
+## Windows x64
+
+Install Visual Studio Build Tools with **Desktop development with C++**,
+the MSVC x64 compiler and a Windows SDK. Open a fresh PowerShell window.
+If the linker is missing, use Developer PowerShell for Visual Studio.
+
+```powershell
+rustup default stable-x86_64-pc-windows-msvc
+cargo build --release --locked
+.\target\release\rustyegg.exe
+```
+
+The standalone GUI executable can be copied out of the build directory.
+Windows handles DPI scaling and the app centres itself in the work area.
+
+## Linux
+
+Use a desktop session with Wayland or X11 and ALSA audio. On Debian or
+Ubuntu install the compiler, linker, pkg-config and development libraries.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev
+cargo build --release --locked
+./target/release/rustyegg
+```
+
+On other distributions install equivalent packages. For ALSA detection
+errors run `pkg-config --modversion alsa`. A missing display usually means
+the process is outside a desktop session. For a headless launch check
+install xvfb, xauth and python3 and run `xvfb-run -a python3 tools/smoke.py`.
+The desktop compositor controls initial window placement.
+
+To package the native executable with its execute bit preserved, run
+`tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg`
+on x86-64. Extract with `tar -xzf RustyEgg-linux-x86_64.tar.gz` and run
+`./rustyegg`. Build locally if your system has an older glibc than the
+runner. The executable dynamically links the system ALSA library.
+
+## macOS
+
+Install Apple’s command line tools with `xcode-select --install`. Wait for
+installation to finish. Check that `xcrun --sdk macosx --show-sdk-path`
+prints an SDK path. The window backend uses Cocoa and Metal. Audio uses
+Core Audio. Run `cargo run --release --locked` for the local architecture.
+
+For a universal app containing Apple Silicon and Intel code, run the
+following on a Mac with both Rust targets and the macOS SDK.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+bash tools/package-macos.sh
+open target/RustyEgg.app
+```
+
+The script targets macOS 11 or later, checks both slices with lipo,
+validates Info.plist, applies an ad hoc signature and writes
+target/RustyEgg-macOS.zip. It does not notarise the app. If macOS blocks
+a downloaded build, build locally from the reviewed source.
+
+## Verification
+
+```sh
+cargo test --release --locked
+cargo test --release --locked -- --nocapture
+rustup component add rustfmt clippy
+cargo fmt --check
+cargo clippy --locked --release --all-targets -- -D warnings
+```
+
+The second test command prints timing and audio statistics. The tests use
+the recorded data in tests/fixtures and need no window or audio device.
+See [BBC fidelity](FIDELITY.md) for the comparisons and their limits.
+For manual testing, check the opening, Escape skip, Space, S and player
+selection. Resize the window, try movement and jumping, then check that
+a completed key remap survives a restart. See [controls](../README.md).
+
+## GitHub Actions
+
+The [desktop workflow](../.github/workflows/desktop.yml) runs on pushes,
+pull requests and manual dispatch. Each runner executes the tests and
+builds a release. Linux and macOS launch the native executable for 27
+seconds to catch startup exits. This does not verify interactive input,
+physical sound or the contents of the window. macOS also builds both
+architectures and checks the bundle signature.
+
+Open **Actions → Desktop builds**, select a run and download the artifact
+for your OS. Unzip the outer Actions archive first. Linux contains a tarball,
+macOS contains a zipped app and Windows contains the executable. Artifacts
+are temporary workflow outputs and can be rebuilt from the same commit.

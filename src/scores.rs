@@ -1,0 +1,102 @@
+use rustyegg::game::{Game, HighScores};
+use std::{fs, io, path::Path};
+
+fn parse(text: &str) -> Option<HighScores> {
+    let mut lines = text.lines();
+    if lines.next()? != "[HighScores]" {
+        return None;
+    }
+    let mut scores = [b' '; 160];
+    let mut previous = "99999999";
+    for (index, row) in scores.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+        let (rank, entry) = lines.next()?.split_once('=')?;
+        let (digits, name) = entry.split_once(',')?;
+        if rank.parse::<usize>().ok()? != index + 1
+            || digits.len() != 8
+            || !digits.bytes().all(|c| c.is_ascii_digit())
+            || digits > previous
+            || name.len() > 8
+            || !name.bytes().all(|c| (32..127).contains(&c))
+        {
+            return None;
+        }
+        previous = digits;
+        for (dst, digit) in row.iter_mut().zip(digits.bytes()) {
+            *dst = digit - b'0';
+        }
+        row[8..8 + name.len()].copy_from_slice(name.as_bytes());
+    }
+    lines.next().is_none().then_some(scores)
+}
+
+pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
+    let text = match fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    let scores = parse(&text)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid high-score table"))?;
+    game.restore_scores_on_boot(scores);
+    Ok(())
+}
+
+pub fn save(path: &Path, scores: &HighScores) -> io::Result<()> {
+    let mut text = String::from("[HighScores]\n");
+    for (index, row) in scores.as_chunks::<16>().0.iter().enumerate() {
+        let digits: String = row[..8].iter().map(|d| char::from(b'0' + d)).collect();
+        let name = std::str::from_utf8(&row[8..]).unwrap().trim_end();
+        text.push_str(&format!("{}={digits},{name}\n", index + 1));
+    }
+    fs::create_dir_all(path.parent().unwrap())?;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, text)?;
+    fs::rename(temp, path)
+}
+
+#[test]
+fn score_survives_restart() {
+    let path = std::env::temp_dir().join(format!(
+        "rustyegg-test-{}-{}.ini",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut game = Game::desktop();
+    load(&path, &mut game).unwrap();
+    for i in 0..500 {
+        game.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        game.step();
+        if game.ticks != 0 {
+            break;
+        }
+    }
+    game.keys.clear();
+    game.m[0x20] = 1;
+    game.m[0x28] = 9;
+    game.m[0x4f] = 1;
+    for _ in 0..500 {
+        game.step();
+        if game.entering_name() {
+            break;
+        }
+    }
+    assert!(game.entering_name());
+    assert!(game.take_completed_scores().is_none());
+    game.name = Some("NICK,A&F".into());
+    game.step();
+    let table = *game.take_completed_scores().unwrap();
+    assert_eq!(&table[8..16], b"NICK,A&F");
+    assert!(game.take_completed_scores().is_none());
+    save(&path, &table).unwrap();
+    save(&path, &table).unwrap();
+    let mut restarted = Game::desktop();
+    load(&path, &mut restarted).unwrap();
+    fs::remove_file(path).unwrap();
+    restarted.step();
+    assert_eq!(&restarted.m[0x430..0x4d0], &table);
+    let mut fresh = Game::desktop();
+    fresh.step();
+    assert_ne!(&fresh.m[0x3000..0x8000], &restarted.m[0x3000..0x8000]);
+}

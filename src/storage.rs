@@ -1,0 +1,45 @@
+use std::{env, io, path::PathBuf};
+
+fn data_root(os: &str, home: Option<PathBuf>, configured: Option<PathBuf>) -> Option<PathBuf> {
+    let configured = configured.filter(|path| path.is_absolute());
+    match os {
+        "windows" => configured.or_else(|| home.map(|path| path.join("AppData/Local"))),
+        "macos" => home.map(|path| path.join("Library/Application Support")),
+        _ => configured.or_else(|| home.map(|path| path.join(".local/share"))),
+    }
+}
+
+pub fn directory() -> io::Result<PathBuf> {
+    let variable = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "XDG_DATA_HOME"
+    };
+    let root = data_root(
+        env::consts::OS,
+        env::home_dir(),
+        env::var_os(variable).map(PathBuf::from),
+    );
+    root.map(|path| path.join("RustyEgg"))
+        .ok_or_else(|| io::Error::other("Cannot locate user data directory"))
+}
+
+#[test]
+fn per_user_storage() {
+    let home = env::temp_dir();
+    let custom = home.join("custom");
+    for os in ["windows", "linux"] {
+        assert_eq!(
+            data_root(os, Some(home.clone()), Some(custom.clone())),
+            Some(custom.clone())
+        );
+    }
+    assert_eq!(
+        data_root("linux", Some(home.clone()), Some("relative".into())),
+        Some(home.join(".local/share"))
+    );
+    assert_eq!(
+        data_root("macos", Some(home.clone()), Some(custom)),
+        Some(home.join("Library/Application Support"))
+    );
+}
