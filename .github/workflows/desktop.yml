@@ -10,7 +10,7 @@ jobs:
         os: [windows-latest, ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev pkg-config xvfb xauth
       - run: rustup update stable --no-self-update
@@ -32,7 +32,7 @@ jobs:
           bash tools/package-macos.sh
       - if: runner.os == 'Linux'
         run: tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: RustyEgg-${{ runner.os }}
           if-no-files-found: error
