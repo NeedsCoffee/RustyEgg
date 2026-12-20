@@ -4,6 +4,12 @@ A native Rust port of the BBC Micro Model B version of Chuckie Egg for
 Windows, Linux and macOS. All game data is embedded. Playing requires
 neither a disk image nor an emulator.
 
+We disassembled the original 6502 machine code from the
+[Chuckie Egg disk image on bbcmicro.co.uk](https://bbcmicro.co.uk/game.php?id=25)
+and translated it into Rust. To achieve near-perfect parity with the
+original, we carefully compared gameplay, graphics, sound and timing
+against the same disk image running in the jsbeeb BBC Micro emulator.
+
 * [Build, test and package the game](docs/BUILD.md)
 * [BBC Model B fidelity, routine map and verification results](docs/FIDELITY.md)
 * [Desktop builds and downloadable artifacts](https://github.com/NeedsCoffee/RustyEgg/actions/workflows/desktop.yml)
