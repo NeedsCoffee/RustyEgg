@@ -1,3 +1,4 @@
+#![cfg_attr(target_arch = "wasm32", no_main)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod audio;
@@ -7,9 +8,15 @@ mod keymap;
 #[cfg(windows)]
 mod placement;
 mod scores;
+#[cfg(not(target_arch = "wasm32"))]
 mod storage;
-use minifb::{Key, KeyRepeat, Window, WindowOptions};
+#[cfg(target_arch = "wasm32")]
+mod web;
+use keymap::Key;
+#[cfg(not(target_arch = "wasm32"))]
+use minifb::{KeyRepeat, Window, WindowOptions};
 use rustyegg::game::Game;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
 fn render(screen: &[u8], pixels: &mut [u32]) {
@@ -29,6 +36,101 @@ fn render(screen: &[u8], pixels: &mut [u32]) {
     }
 }
 
+struct Session {
+    game: Game,
+    pixels: Vec<u32>,
+    intro: intro::Intro,
+    loader: bool,
+    name: String,
+    next: u64,
+    simulation_ms: u64,
+    commands: Vec<audio::Command>,
+}
+
+impl Session {
+    fn new(game: Game) -> Self {
+        Self {
+            game,
+            pixels: vec![0; 640 * 512],
+            intro: intro::Intro::new(),
+            loader: true,
+            name: String::new(),
+            next: 0,
+            simulation_ms: 0,
+            commands: vec![],
+        }
+    }
+    fn poll(&mut self, now: u64, down: impl Fn(Key) -> bool, pressed: impl Fn(Key) -> bool) {
+        use Key::*;
+        let Self {
+            game,
+            pixels,
+            intro,
+            loader,
+            name,
+            next,
+            simulation_ms,
+            commands,
+        } = self;
+        if *loader {
+            let field = now as usize / 20;
+            if pressed(Escape) {
+                commands.push(audio::Command::SkipIntro);
+                intro.skip(pixels);
+            } else if intro.display(field, pixels) && down(Space) {
+                *loader = false;
+            }
+            *next = now;
+        } else {
+            game.keys.clear();
+            for &(k, code) in keymap::KEYS {
+                if down(k) {
+                    game.keys.push(code);
+                }
+                if game.entering_name() && pressed(k) {
+                    let c = game.m[0x8000 + code as usize];
+                    match k {
+                        Enter => {
+                            game.name = Some(std::mem::take(name));
+                        }
+                        Backspace => {
+                            name.pop();
+                        }
+                        _ if (32..127).contains(&c) && name.len() < 8 => {
+                            name.push(c.to_ascii_uppercase() as char)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if game.entering_name() && game.name.is_none() {
+                game.echo_name(name);
+            }
+
+            while *next <= now {
+                let started_playing = game.ticks != 0;
+                if game.ticks == 1 && *simulation_ms == 0 {
+                    commands.push(audio::Command::Begin);
+                }
+                game.step();
+
+                for (note, offset) in game.sounds.drain(..).zip(&game.sound_offsets) {
+                    commands.push(audio::Command::Sound(
+                        *simulation_ms + u64::from(*offset),
+                        note,
+                    ));
+                }
+                if started_playing {
+                    *simulation_ms += u64::from(game.step_ms);
+                }
+                *next += u64::from(game.step_ms);
+            }
+            render(&game.m[0x3000..0x8000], pixels);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn wait_for_poll(next_poll: &mut Instant) {
     const PERIOD: Duration = Duration::from_millis(10);
     let delay = next_poll.saturating_duration_since(Instant::now());
@@ -43,8 +145,8 @@ fn wait_for_poll(next_poll: &mut Instant) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use Key::*;
     #[cfg(windows)]
     placement::enable_dpi_awareness();
     let options = WindowOptions {
@@ -69,94 +171,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let audio = audio::start()
         .map_err(|e| eprintln!("Audio unavailable {e}"))
         .ok();
-    let mut pixels = vec![0; 640 * 512];
-    let mut intro = intro::Intro::new();
+    let mut session = Session::new(game);
     let started = Instant::now();
     let mut next_poll = started;
-    let mut loader = true;
-    let mut name = String::new();
-    let mut next = Instant::now();
-    let mut simulation_ms = 0u64;
     while window.is_open() {
-        if loader {
-            let field = started.elapsed().as_millis() as usize / 20;
-            if window.is_key_pressed(Escape, KeyRepeat::No) {
-                if let Some((_, sender)) = &audio {
-                    sender.send(audio::Command::SkipIntro)?;
-                }
-                intro.skip(&mut pixels);
-            } else if intro.display(field, &mut pixels) && window.is_key_down(Space) {
-                loader = false;
+        session.poll(
+            started.elapsed().as_millis() as u64,
+            |key| window.is_key_down(key),
+            |key| window.is_key_pressed(key, KeyRepeat::No),
+        );
+        for command in session.commands.drain(..) {
+            if let Some((_, sender)) = &audio {
+                sender.send(command)?;
             }
-            next = Instant::now();
-        } else {
-            game.keys.clear();
-            for &(k, code) in keymap::KEYS {
-                if window.is_key_down(k) {
-                    game.keys.push(code);
-                }
-                if game.entering_name() && window.is_key_pressed(k, KeyRepeat::No) {
-                    let c = game.m[0x8000 + code as usize];
-                    match k {
-                        Enter => {
-                            game.name = Some(std::mem::take(&mut name));
-                        }
-                        Backspace => {
-                            name.pop();
-                        }
-                        _ if (32..127).contains(&c) && name.len() < 8 => {
-                            name.push(c.to_ascii_uppercase() as char)
-                        }
-                        _ => {}
-                    }
+        }
+        let game = &mut session.game;
+        if let Some(keys) = game.take_completed_keys() {
+            match keymap::save(&key_path, keys) {
+                Ok(()) => window.set_title("RustyEgg"),
+                Err(error) => {
+                    window.set_title(&format!("RustyEgg - Could not save keys ({error})"))
                 }
             }
-            if game.entering_name() && game.name.is_none() {
-                game.echo_name(&name);
+        }
+        if let Some(table) = game.take_completed_scores() {
+            match scores::save(&score_path, table) {
+                Ok(()) => window.set_title("RustyEgg"),
+                Err(error) => {
+                    window.set_title(&format!("RustyEgg - Could not save scores ({error})"))
+                }
             }
-            let now = Instant::now();
-            while next <= now {
-                let started_playing = game.ticks != 0;
-                if game.ticks == 1
-                    && simulation_ms == 0
-                    && let Some((_, sender)) = &audio
-                {
-                    sender.send(audio::Command::Begin)?;
-                }
-                game.step();
-                if let Some(keys) = game.take_completed_keys() {
-                    match keymap::save(&key_path, keys) {
-                        Ok(()) => window.set_title("RustyEgg"),
-                        Err(error) => {
-                            window.set_title(&format!("RustyEgg - Could not save keys ({error})"))
-                        }
-                    }
-                }
-                if let Some(table) = game.take_completed_scores() {
-                    match scores::save(&score_path, table) {
-                        Ok(()) => window.set_title("RustyEgg"),
-                        Err(error) => {
-                            window.set_title(&format!("RustyEgg - Could not save scores ({error})"))
-                        }
-                    }
-                }
-                for (note, offset) in game.sounds.drain(..).zip(&game.sound_offsets) {
-                    if let Some((_, sender)) = &audio {
-                        sender.send(audio::Command::Sound(
-                            simulation_ms + u64::from(*offset),
-                            note,
-                        ))?;
-                    }
-                }
-                if started_playing {
-                    simulation_ms += u64::from(game.step_ms);
-                }
-                next += Duration::from_millis(game.step_ms.into());
-            }
-            render(&game.m[0x3000..0x8000], &mut pixels);
         }
         wait_for_poll(&mut next_poll);
-        window.update_with_buffer(&pixels, 640, 512)?;
+        window.update_with_buffer(&session.pixels, 640, 512)?;
     }
     Ok(())
 }
@@ -199,4 +246,38 @@ fn mode_two_preserves_every_edge_pixel() {
         };
         assert_eq!(pixel, expected, "display position ({x}, {y})");
     }
+}
+
+#[test]
+#[ignore = "writes a native reference for tools/test-web.mjs"]
+fn web_reference() {
+    use std::io::{BufWriter, Write};
+    let mut reference = BufWriter::new(std::fs::File::create("target/web-reference.bin").unwrap());
+    let mut session = Session::new(Game::desktop());
+    let mut mixer = audio::Mixer::new(48000);
+    for tick in 0..1200 {
+        let held = |key| match key {
+            Key::Escape => tick == 80,
+            Key::Space => (90..100).contains(&tick) || (710..740).contains(&tick),
+            Key::S => (130..260).contains(&tick),
+            Key::Key1 => (280..430).contains(&tick),
+            Key::Period => (610..840).contains(&tick),
+            _ => false,
+        };
+        session.poll(tick * 10, held, |key| key == Key::Escape && tick == 80);
+        for command in session.commands.drain(..) {
+            mixer.command(command, 480);
+        }
+        for _ in 0..480 {
+            reference.write_all(&mixer.sample().to_le_bytes()).unwrap();
+        }
+        if tick % 50 == 0 {
+            for pixel in &session.pixels {
+                let [_, r, g, b] = pixel.to_be_bytes();
+                reference.write_all(&[r, g, b, 255]).unwrap();
+            }
+        }
+    }
+    reference.flush().unwrap();
+    assert!(session.game.ticks > 100, "Replay must reach gameplay");
 }

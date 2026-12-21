@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Play RustyEgg · BBC Micro</title>
+  <link rel="icon" href="rustyegg.svg">
+  <link rel="stylesheet" href="game.css">
+  <script type="module" src="game.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="rustyegg.svg" alt="" width="40" height="40">
+      <h1>RustyEgg</h1>
+      <button id="sound" aria-pressed="true">Sound on</button>
+      <button id="expand">Full screen</button>
+    </header>
+    <section id="display" aria-label="Game">
+      <canvas width="640" height="512" tabindex="0" aria-label="Chuckie Egg" aria-describedby="guide"></canvas>
+      <div id="cover"><button id="play" disabled>Loading…</button></div>
+    </section>
+    <div id="touch" hidden>
+      <div>
+        <button data-key="Escape">Esc</button><button data-key="Space">Space</button>
+        <button data-key="KeyS">S</button><button data-key="Digit1">1</button>
+        <button data-key="Digit2">2</button><button data-key="Digit3">3</button>
+        <button data-key="Digit4">4</button><button data-key="Enter">Enter</button>
+      </div>
+      <div>
+        <button data-action="1" aria-label="Left">←</button><button data-action="0" aria-label="Right">→</button>
+        <button data-action="3" aria-label="Up">↑</button><button data-action="2" aria-label="Down">↓</button>
+        <button data-action="4">Jump</button>
+      </div>
+    </div>
+    <p id="status" role="status" hidden></p>
+    <div id="guide">
+      <p><kbd>Esc</kbd> skip intro <kbd>Space</kbd> continue <kbd>S</kbd> hold to start <kbd>1–4</kbd> players</p>
+      <p><kbd>,</kbd> <kbd>.</kbd> move <kbd>A</kbd> <kbd>Z</kbd> climb <kbd>Space</kbd> jump <kbd>K</kbd> change keys</p>
+    </div>
+    <footer><a href="https://github.com/NeedsCoffee/RustyEgg#playing">How to play</a>
+      <a href="https://github.com/NeedsCoffee/RustyEgg/releases/latest">Download desktop version ↗</a></footer>
+  </main>
+</body>
+</html>

@@ -1,7 +1,21 @@
-use minifb::Key::{self, *};
+use Key::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use minifb::Key;
+#[cfg(not(target_arch = "wasm32"))]
 use rustyegg::game::Game;
-use std::{fs, io, path::Path};
-pub const KEYS: &[(Key, u8)] = &[
+use std::io;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, path::Path};
+// Keep browser key identities and BBC scan order tied to the desktop table.
+macro_rules! keyboard {
+    ($(($key:ident, $code:literal),)*) => {
+        #[cfg(target_arch = "wasm32")]
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub enum Key { $($key,)* }
+        pub const KEYS: &[(Key, u8)] = &[$(($key, $code),)*];
+    };
+}
+keyboard! {
     (A, 0x41),
     (B, 0x64),
     (C, 0x52),
@@ -66,12 +80,12 @@ pub const KEYS: &[(Key, u8)] = &[
     (F8, 0x76),
     (F9, 0x77),
     (F10, 0x20),
-];
+}
 
 // Stored in BBC addresses &61 through &65.
 const ACTIONS: [&str; 5] = ["Right", "Left", "Down", "Up", "Jump"];
 
-fn parse(text: &str) -> Option<[u8; 5]> {
+pub fn parse(text: &str) -> Option<[u8; 5]> {
     let mut lines = text.lines();
     if lines.next()? != "[Keys]" {
         return None;
@@ -92,6 +106,7 @@ fn parse(text: &str) -> Option<[u8; 5]> {
     Some(keys.map(Option::unwrap))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -101,7 +116,7 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     Ok(())
 }
 
-pub fn save(path: &Path, keys: [u8; 5]) -> io::Result<()> {
+pub fn encode(keys: [u8; 5]) -> io::Result<String> {
     let mut text = String::from("[Keys]\n");
     for (action, code) in ACTIONS.into_iter().zip(keys) {
         let (key, _) = KEYS
@@ -110,6 +125,12 @@ pub fn save(path: &Path, keys: [u8; 5]) -> io::Result<()> {
             .ok_or(io::ErrorKind::InvalidData)?;
         text.push_str(&format!("{action}={key:?}\n"));
     }
+    Ok(text)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save(path: &Path, keys: [u8; 5]) -> io::Result<()> {
+    let text = encode(keys)?;
     fs::create_dir_all(path.parent().unwrap())?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temp, text)?;

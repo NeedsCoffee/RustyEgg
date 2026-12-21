@@ -191,3 +191,19 @@ averaging on the reference. These measurements exclude device buffering.
   coverage. Only the first eight layouts have a complete input-only run.
 * Preserved quirks include held K and the level counter wrap. There is
   no exhaustive inventory of original bugs or keyboard matrix interactions.
+
+## Browser comparison
+
+Both builds use the same Rust session, 100 Hz input polling schedule, BBC
+key scan order, game step durations, loader, 640 × 512 renderer and sound
+mixer. The browser copies the image to Canvas and schedules 10 ms blocks
+of 48 kHz mono PCM through Web Audio. Its refresh rate does not set game speed.
+
+The [web replay](../tools/test-web.mjs) checks 24 full RGBA frames and all
+576,000 audio samples against a native run over 12 seconds, including the
+opening, Escape, menus, player selection, movement and jump input. It also
+checks that saved controls are restored. This compares generated output
+before the browser scales the picture or resamples the audio for the device.
+Real input latency, audio delay and shortcuts reserved by the browser can
+vary. The web version pauses on focus loss and discards stalls over 100 ms
+to avoid advancing through a long interruption with stale input.

@@ -1,8 +1,10 @@
 # RustyEgg
 
 A native Rust port of the BBC Micro Model B version of Chuckie Egg for
-Windows, Linux and macOS. All game data is embedded. Playing requires
+Windows, Linux, macOS and the web. All game data is embedded. Playing requires
 neither a disk image nor an emulator.
+
+**[Play RustyEgg in your browser](https://needscoffee.github.io/RustyEgg/)**
 
 **[Download the latest release](https://github.com/NeedsCoffee/RustyEgg/releases/latest)**
 and choose the Windows, Linux or macOS file under **Assets**. No build required.
@@ -28,9 +30,15 @@ With Rust and the platform prerequisites installed, run `cargo run --release --l
 
 The opening lasts about 24 seconds. Press Escape to skip it and silence the intro audio. Press Space at the instructions,
 S at the high scores, then 1, 2, 3 or 4. Hold S until the prompt appears.
-Tap K to change keys. Holding it through the first scan assigns K to Up. For WASD, tap K and enter W, S, A, D, then Space. The desktop app skips
+Tap K to change keys. Holding it through the first scan assigns K to Up. For WASD, tap K and enter W, S, A, D, then Space. RustyEgg skips
 the BBC keyboard matrix clash check at &09BB. H and duplicate keys remain
 unavailable. The original check still runs in emulator comparison tests.
+
+In the browser, select **Play** to enable sound and start the opening.
+Switching tabs pauses the game. Select **Resume** to continue. Touchscreens
+show extra buttons for starting and playing. Use a keyboard for remapping
+and entering high-score names. The browser saves scores and keys locally
+for this site, separately from the desktop files. Clearing site data removes them.
 
 On Windows the game opens centred at the monitor's DPI scale without a
 console. Drag an edge or maximise the window to enlarge the picture.

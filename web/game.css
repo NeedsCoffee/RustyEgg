@@ -1,0 +1,48 @@
+:root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #0d0e17; color: #f8f8ff }
+body { margin: 0 }
+main { width: min(94vw, 920px, max(620px, 125dvh - 305px)); margin: auto; padding: 1rem 0 }
+header, footer, #touch div { display: flex; align-items: center; gap: .5rem }
+header { margin-bottom: 1rem }
+header img { border-radius: 6px; image-rendering: pixelated }
+h1 { font: bold clamp(18px, 4vw, 26px) monospace; margin: 0 auto 0 0; letter-spacing: -.05em }
+button, kbd { border: 1px solid #474961; border-radius: 6px; background: #212335; color: inherit; font: 600 14px monospace; padding: .65em .9em }
+button { cursor: pointer }
+button:hover, button:active, button.held { border-color: #56f5ff; color: #56f5ff }
+button:focus-visible, a:focus-visible { outline: 2px solid #ffed47 }
+#display { position: relative; background: black; box-shadow: 0 0 0 1px #35364c; aspect-ratio: 5/4 }
+canvas { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; outline: none }
+#cover { position: absolute; inset: 0; background: #05051666; display: grid; place-items: center }
+[hidden] { display: none !important }
+#play { font: bold clamp(16px, 3vw, 23px) monospace; padding: .8em 1.5em; color: #11101a; background: #fff347; border: 3px solid #000; box-shadow: 5px 5px #fa49cd; border-radius: 0 }
+#play:hover { background: #62f7ff }
+#touch { touch-action: none; user-select: none; -webkit-user-select: none }
+#touch div { margin-top: .65rem; gap: .3rem }
+#touch button { flex: 1; padding: .8em .1em }
+#touch [data-action] { font-size: 20px }
+#touch [data-action="4"] { flex: 2; color: #fff347 }
+#guide { text-align: center; color: #ddddea; font-size: clamp(12px, 2vw, 15px); line-height: 2.1; margin: 1rem 0 }
+p { margin: .35em 0 }
+kbd { color: white; margin-left: .65em; padding: .15em .4em; font-size: 1em; white-space: nowrap }
+#status { color: #fff347 }
+footer { border-top: 1px solid #35364c; padding-top: .9rem; justify-content: space-between; font-size: 13px }
+a { color: #9fa5c3; text-underline-offset: .25em }
+a:hover { color: #56f5ff }
+main:fullscreen { width: 100%; padding: 0; display: flex; flex-direction: column; background: black }
+main:fullscreen #display { flex: 1; min-height: 0 }
+main:fullscreen header { margin: .3rem }
+main:fullscreen :is(#guide, footer) { display: none }
+@media (max-width: 540px) {
+  header button { font-size: 12px; padding: .7em .5em }
+  header img { width: 30px; height: 30px }
+}
+
+@media (any-pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
+  main { padding: 0; width: 100%; display: flex; flex-direction: column; height: 100dvh }
+  header { margin: 0 .3rem }
+  #display { flex: 1; min-height: 0 }
+  #touch { display: flex; gap: .5rem }
+  #touch div { flex: 1; margin: .25rem 0 }
+  #touch button { font-size: 12px; min-height: 44px }
+  #touch [data-action] { font-size: 15px }
+  #guide, footer { display: none }
+}

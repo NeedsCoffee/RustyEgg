@@ -1,9 +1,8 @@
+#[cfg(not(target_arch = "wasm32"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::{
-    collections::VecDeque,
-    sync::mpsc::{self, Sender},
-};
-
+use std::collections::VecDeque;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{self, Sender};
 #[derive(Default)]
 struct Voice {
     queue: VecDeque<[u8; 8]>,
@@ -66,11 +65,11 @@ use crate::chip::Chip;
 struct Synth {
     chip: Chip,
     voices: [Voice; 4],
-    clock: usize,
-    pending: VecDeque<(usize, u8)>,
+    clock: u64,
+    pending: VecDeque<(u64, u8)>,
     #[cfg(test)]
-    emitted: Vec<(usize, u8)>,
-    last_pitch_change: Option<usize>,
+    emitted: Vec<(u64, u8)>,
+    last_pitch_change: Option<u64>,
 }
 impl Synth {
     fn new() -> Self {
@@ -158,14 +157,14 @@ pub enum Command {
 
 // The service routine samples its queues once per centisecond. Input times
 // use the game clock. Device callback boundaries do not choose the IRQ.
-const SERVICE: usize = 5000;
-fn service_time(ms: u64) -> usize {
-    (ms as usize / 10 + 1) * SERVICE
+const SERVICE: u64 = 5000;
+fn service_time(ms: u64) -> u64 {
+    (ms / 10 + 1) * SERVICE
 }
 
 struct Output {
     synth: Synth,
-    queue: VecDeque<(usize, [u8; 8])>,
+    queue: VecDeque<(u64, [u8; 8])>,
     phase: u32,
     rate: u32,
 }
@@ -197,7 +196,51 @@ impl Output {
     }
 }
 
+pub struct Mixer {
+    output: Output,
+    running: bool,
+    preroll: usize,
+    pcm: &'static [u8],
+    position: u64,
+}
+
+impl Mixer {
+    pub fn new(rate: u32) -> Self {
+        Self {
+            output: Output::new(rate),
+            running: false,
+            preroll: 0,
+            pcm: include_bytes!("../assets/intro.pcm"),
+            position: 0,
+        }
+    }
+    pub fn command(&mut self, command: Command, frames: usize) {
+        match command {
+            Command::SkipIntro => self.pcm = &[],
+            Command::Begin => {
+                self.running = true;
+                self.preroll = frames + self.output.rate as usize / 100;
+            }
+            Command::Sound(ms, note) => self.output.schedule(ms, note),
+        }
+    }
+    pub fn sample(&mut self) -> f32 {
+        let index = (self.position / self.output.rate as u64) as usize;
+        if index < self.pcm.len() && index < 1192 * 480 {
+            self.position += 24000;
+            return self.pcm[index] as i8 as f32 / 128.0;
+        }
+        if !self.running || self.preroll != 0 {
+            self.preroll = self.preroll.saturating_sub(1);
+            return 0.0;
+        }
+        self.output.sample()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 type Playback = (cpal::Stream, Sender<Command>);
+#[cfg(not(target_arch = "wasm32"))]
 pub fn start() -> Result<Playback, Box<dyn std::error::Error>> {
     let device = cpal::default_host()
         .default_output_device()
@@ -220,6 +263,7 @@ pub fn start() -> Result<Playback, Box<dyn std::error::Error>> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn playback<T: cpal::SizedSample + cpal::FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -230,38 +274,15 @@ fn playback<T: cpal::SizedSample + cpal::FromSample<f32>>(
     if rate > 500000 {
         return Err("Output rate exceeds the internal clock".into());
     }
-    let mut output = Output::new(rate);
-    let mut running = false;
-    // Buffer one device callback plus the window input polling interval.
-    let mut preroll = 0;
-    let mut pcm: &[u8] = include_bytes!("../assets/intro.pcm");
-    let mut position = 0u64;
+    let mut mixer = Mixer::new(rate);
     let stream = device.build_output_stream(
         &config,
         move |data: &mut [T], _| {
             for command in rx.try_iter() {
-                match command {
-                    Command::SkipIntro => pcm = &[],
-                    Command::Begin => {
-                        running = true;
-                        preroll = data.len() / channels + rate as usize / 100;
-                    }
-                    Command::Sound(ms, note) => output.schedule(ms, note),
-                }
+                mixer.command(command, data.len() / channels);
             }
             for frame in data.chunks_mut(channels) {
-                let index = (position / rate as u64) as usize;
-                if index < pcm.len() && index < 1192 * 480 {
-                    frame.fill(T::from_sample(pcm[index] as i8 as f32 / 128.0));
-                    position += 24000;
-                    continue;
-                }
-                if !running || preroll != 0 {
-                    preroll = preroll.saturating_sub(1);
-                    frame.fill(T::EQUILIBRIUM);
-                } else {
-                    frame.fill(T::from_sample(output.sample()));
-                }
+                frame.fill(T::from_sample(mixer.sample()));
             }
         },
         |e| eprintln!("Audio output failed {e}"),
@@ -306,7 +327,7 @@ fn mos_timing() {
     let mut expected = Vec::new();
     for row in include_str!("../tests/fixtures/audio.csv").lines() {
         let fields: Vec<_> = row.split(',').collect();
-        let end = fields[2].parse::<usize>().unwrap();
+        let end = fields[2].parse::<u64>().unwrap();
         while synth.clock < end + 1600 {
             if synth.clock.is_multiple_of(5000) {
                 synth.service();
@@ -439,7 +460,7 @@ fn check_native(alternate: bool) {
         .enumerate()
     {
         let fields: Vec<_> = line.split(',').collect();
-        let sample = fields[2].parse::<usize>().unwrap();
+        let sample = fields[2].parse::<u64>().unwrap();
         let value = fields[3].parse::<u8>().unwrap();
         assert_eq!(
             events[i].1, value,

@@ -16,7 +16,7 @@ rustc --version
 cargo --version
 ```
 
-Access to the private repository is required. If using a source ZIP,
+If using a source ZIP,
 extract it and open a terminal in the directory containing Cargo.toml.
 Run all commands from that directory. Build output goes into target/
 unless CARGO_TARGET_DIR is set. The packaging scripts expect the default.
@@ -163,3 +163,33 @@ application exclusions can keep using the same names across releases.
 No tag or release is created. If a real tagged build fails, inspect the
 failed job and use **Re-run failed jobs** for transient errors. An existing
 published release is never overwritten.
+
+## Browser and GitHub Pages
+
+Install Python 3 and run these commands at the repository root. The browser
+build needs the Rust WebAssembly target and no desktop libraries.
+
+```sh
+rustup target add wasm32-unknown-unknown
+python3 tools/build-web.py
+python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site
+```
+
+On Windows use `python` in place of `python3`. Visit
+[localhost:8000](http://localhost:8000/) and click **Play**. Use HTTP so
+the browser can fetch the WebAssembly module. Stop the server with Ctrl+C.
+
+To check parity, install the desktop prerequisites above and Node.js 24,
+then run the following after building the site. Use the default Cargo target
+directory. The first command writes a temporary native replay under `target/`.
+
+```sh
+cargo test --release --locked --bin rustyegg web_reference -- --ignored
+node tools/test-web.mjs
+```
+
+The [Pages workflow](../.github/workflows/pages.yml) runs this check for pull
+requests and pushes to `main`. Successful builds on `main` publish the contents
+of `target/site` to GitHub Pages. You can also run the workflow manually on
+`main`. For a fork, choose **Settings → Pages → Build and deployment → GitHub
+Actions** and update the README play link. Desktop releases remain tag-driven.

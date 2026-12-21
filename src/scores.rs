@@ -1,7 +1,11 @@
-use rustyegg::game::{Game, HighScores};
-use std::{fs, io, path::Path};
+#[cfg(not(target_arch = "wasm32"))]
+use rustyegg::game::Game;
+use rustyegg::game::HighScores;
+use std::io;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, path::Path};
 
-fn parse(text: &str) -> Option<HighScores> {
+pub fn parse(text: &str) -> Option<HighScores> {
     let mut lines = text.lines();
     if lines.next()? != "[HighScores]" {
         return None;
@@ -29,6 +33,7 @@ fn parse(text: &str) -> Option<HighScores> {
     lines.next().is_none().then_some(scores)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -40,13 +45,19 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     Ok(())
 }
 
-pub fn save(path: &Path, scores: &HighScores) -> io::Result<()> {
+pub fn encode(scores: &HighScores) -> io::Result<String> {
     let mut text = String::from("[HighScores]\n");
     for (index, row) in scores.as_chunks::<16>().0.iter().enumerate() {
         let digits: String = row[..8].iter().map(|d| char::from(b'0' + d)).collect();
         let name = std::str::from_utf8(&row[8..]).unwrap().trim_end();
         text.push_str(&format!("{}={digits},{name}\n", index + 1));
     }
+    Ok(text)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save(path: &Path, scores: &HighScores) -> io::Result<()> {
+    let text = encode(scores)?;
     fs::create_dir_all(path.parent().unwrap())?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temp, text)?;
