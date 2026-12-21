@@ -143,7 +143,7 @@ commit is required. Local source builds use Cargo.toml. Use a fresh tag
 for each release. Pre-release suffixes and leading zeros are unsupported.
 
 Once all three platform jobs succeed, the release job checks the binaries
-and publishes a GitHub release with generated notes and three attachments.
+and publishes a GitHub release with generated notes and four attachments.
 The **What's new** section lists each non-merge commit subject since the
 latest published stable GitHub release, oldest first. Write subjects for
 readers of the release notes. The previous release must be an ancestor
@@ -155,7 +155,8 @@ pull requests and manual runs never publish.
 To rehearse, select **Actions → Desktop builds → Run workflow**, choose
 main and enter a sample tag such as `v1.2.3` in the optional preview field.
 Read the notes in the run summary or download **Release-preview** for
-`release-notes.md` and the three downloads under `dist/`.
+`release-notes.md` and the four downloads under `dist/`.
+The Web ZIP contains a single offline copy of `RustyEgg.html`.
 The versioned Windows ZIP contains only `RustyEgg.exe` at its root.
 The versioned Linux and macOS archives
 contain `rustyegg` and `RustyEgg.app` respectively, so shortcuts and
@@ -175,7 +176,12 @@ python3 tools/build-web.py
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site
 ```
 
-On Windows use `python` in place of `python3`. Visit
+On Windows use `python` in place of `python3`. For offline play, skip the
+server command, extract `target/site/RustyEgg-Web.zip` and open
+`RustyEgg.html`. It embeds the game, scripts, styles and images.
+Local file storage depends on the browser and may change if you move the file.
+
+To preview the hosted version, visit
 [localhost:8000](http://localhost:8000/) and click **Play**. Use HTTP so
 the browser can fetch the WebAssembly module. Stop the server with Ctrl+C.
 

@@ -55,6 +55,14 @@ jobs:
           bash tools/package-macos.sh
       - if: runner.os == 'Linux'
         run: tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg -C ../../assets rustyegg.svg rustyegg.desktop
+      - name: Package and verify offline browser game
+        if: runner.os == 'Linux' && (github.ref_type == 'tag' || inputs.preview_tag != '')
+        run: |
+          rustup target add wasm32-unknown-unknown
+          python3 tools/build-web.py
+          cargo test --release --locked --bin rustyegg web_reference -- --ignored
+          node tools/test-web.mjs
+          cp target/site/RustyEgg-Web.zip target/
       - uses: actions/upload-artifact@v7
         with:
           name: RustyEgg-${{ runner.os }}
@@ -63,6 +71,7 @@ jobs:
             target/release/rustyegg.exe
             target/RustyEgg-macOS.zip
             target/RustyEgg-linux-x86_64.tar.gz
+            target/RustyEgg-Web.zip
 
   release:
     needs: desktop
@@ -98,6 +107,8 @@ jobs:
             echo
             echo "Windows x64, Linux x86-64 and universal macOS builds. The macOS app is ad hoc signed and is not notarised."
             echo
+            echo 'For offline browser play, extract the Web ZIP and open `RustyEgg.html`.'
+            echo
             echo "[Full changelog]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME)"
           } > release-notes.md
           cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
@@ -115,6 +126,10 @@ jobs:
           windows="dist/RustyEgg-$version-Windows-x86_64.zip"
           linux="dist/RustyEgg-$version-Linux-x86_64.tar.gz"
           mac="dist/RustyEgg-$version-macOS-universal.zip"
+          web="dist/RustyEgg-$version-Web.zip"
+          mv builds/RustyEgg-Web.zip "$web"
+          unzip -tq "$web"
+          test "$(unzip -Z1 "$web")" = "RustyEgg.html"
           mv builds/release/rustyegg.exe "$exe"
           mv builds/RustyEgg-linux-x86_64.tar.gz "$linux"
           mv builds/RustyEgg-macOS.zip "$mac"

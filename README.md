@@ -4,10 +4,10 @@ A native Rust port of the BBC Micro Model B version of Chuckie Egg for
 Windows, Linux, macOS and the web. All game data is embedded. Playing requires
 neither a disk image nor an emulator.
 
-**[Play RustyEgg in your browser](https://needscoffee.github.io/RustyEgg/)**
+**[Play online](https://needscoffee.github.io/RustyEgg/)** · **[Download the latest release](https://github.com/NeedsCoffee/RustyEgg/releases/latest)** · **[Download for offline browser play](https://needscoffee.github.io/RustyEgg/RustyEgg-Web.zip)**
 
-**[Download the latest release](https://github.com/NeedsCoffee/RustyEgg/releases/latest)**
-and choose the Windows, Linux or macOS file under **Assets**. No build required.
+For offline play, extract the browser ZIP and open `RustyEgg.html` in your browser. No server or installation required.
+For Windows, Linux or macOS, choose your platform under **Assets** on the release page.
 On Windows, extract the ZIP and run `RustyEgg.exe`.
 
 | Title screen | Level 1 |
