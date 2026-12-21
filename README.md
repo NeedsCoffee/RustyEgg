@@ -6,6 +6,7 @@ neither a disk image nor an emulator.
 
 **[Download the latest release](https://github.com/NeedsCoffee/RustyEgg/releases/latest)**
 and choose the Windows, Linux or macOS file under **Assets**. No build required.
+On Windows, extract the ZIP and run `RustyEgg.exe`.
 
 | Title screen | Level 1 |
 | --- | --- |
@@ -47,9 +48,9 @@ The game keeps its 5:4 aspect ratio. Close the window to exit.
 
 If you hold a letter key and press **Space** to jump, Quick Accent can
 intercept Space and open the accent picker. To prevent missed jumps,
-open **PowerToys Settings → Quick Accent** and add `RustyEgg` on its own
-line under **Excluded apps**. Leave off `.exe` so the exclusion covers
-both local builds and versioned downloads.
+open **PowerToys Settings → Quick Accent** and add `RustyEgg.exe` on its
+own line under **Excluded apps**. Since v1.0.2 the executable has kept
+the same name, so the exclusion works across updates.
 
 ## User data
 

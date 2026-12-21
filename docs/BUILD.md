@@ -156,7 +156,8 @@ To rehearse, select **Actions → Desktop builds → Run workflow**, choose
 main and enter a sample tag such as `v1.2.3` in the optional preview field.
 Read the notes in the run summary or download **Release-preview** for
 `release-notes.md` and the three downloads under `dist/`.
-Windows ships as `RustyEgg.exe`. The versioned Linux and macOS archives
+The versioned Windows ZIP contains only `RustyEgg.exe` at its root.
+The versioned Linux and macOS archives
 contain `rustyegg` and `RustyEgg.app` respectively, so shortcuts and
 application exclusions can keep using the same names across releases.
 No tag or release is created. If a real tagged build fails, inspect the

@@ -111,13 +111,17 @@ jobs:
           set -euo pipefail
           version=${VERSION_TAG#v}
           mkdir dist
-          exe="dist/RustyEgg.exe"
+          exe="RustyEgg.exe"
+          windows="dist/RustyEgg-$version-Windows-x86_64.zip"
           linux="dist/RustyEgg-$version-Linux-x86_64.tar.gz"
           mac="dist/RustyEgg-$version-macOS-universal.zip"
           mv builds/release/rustyegg.exe "$exe"
           mv builds/RustyEgg-linux-x86_64.tar.gz "$linux"
           mv builds/RustyEgg-macOS.zip "$mac"
           file "$exe" | grep 'PE32+.*x86-64'
+          zip -q "$windows" "$exe"
+          test "$(unzip -Z1 "$windows")" = "$exe"
+          unzip -p "$windows" "$exe" | cmp - "$exe"
           tar -xOf "$linux" rustyegg > linux-elf
           file linux-elf | grep 'ELF 64-bit.*x86-64'
           unzip -tq "$mac"
