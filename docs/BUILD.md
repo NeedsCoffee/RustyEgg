@@ -62,6 +62,17 @@ on x86-64. Extract with `tar -xzf RustyEgg-linux-x86_64.tar.gz` and run
 `./rustyegg`. Build locally if your system has an older glibc than the
 runner. The executable dynamically links the system ALSA library.
 
+### Optional Linux menu shortcut
+
+From the extracted Linux release, install the game and its launcher for
+your account. Your desktop session needs `~/.local/bin` on its PATH.
+
+```sh
+install -Dm755 rustyegg ~/.local/bin/rustyegg
+install -Dm644 rustyegg.svg ~/.local/share/icons/hicolor/scalable/apps/rustyegg.svg
+install -Dm644 rustyegg.desktop ~/.local/share/applications/rustyegg.desktop
+```
+
 ## macOS
 
 Install Apple’s command line tools with `xcode-select --install`. Wait for

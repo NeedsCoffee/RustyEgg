@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 20 20" shape-rendering="crispEdges">
+  <title>RustyEgg</title>
+  <rect width="20" height="20" fill="black"/>
+  <path fill="#ff0" d="
+    M8 2h4v1H8Z
+    M6 3h8v1H6Z
+    M2 4h16v1H2Z
+    M6 5h4v1H6Z M12 5h2v1H12Z
+    M6 6h8v1H6Z
+    M8 7h2v1H8Z
+    M8 8h4v1H8Z
+    M6 9h8v1H6Z
+    M4 10h4v1H4Z M10 10h6v1H10Z
+    M4 11h4v1H4Z M10 11h6v1H10Z
+    M4 12h6v1H4Z M12 12h4v1H12Z
+    M4 13h6v1H4Z M12 13h4v1H12Z
+    M6 14h8v1H6Z
+    M6 15h6v1H6Z
+    M4 16h2v1H4Z M10 16h2v1H10Z M14 16h2v1H14Z
+    M6 17h2v1H6Z M12 17h2v1H12Z
+  "/>
+</svg>

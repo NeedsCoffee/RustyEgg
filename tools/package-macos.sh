@@ -8,7 +8,8 @@ done
 
 version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
 app=target/RustyEgg.app
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp assets/rustyegg.icns "$app/Contents/Resources/"
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/rustyegg -output "$app/Contents/MacOS/RustyEgg"
 lipo "$app/Contents/MacOS/RustyEgg" -verify_arch arm64 x86_64
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -16,6 +17,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>RustyEgg</string>
+    <key>CFBundleIconFile</key><string>rustyegg.icns</string>
     <key>CFBundleIdentifier</key><string>org.rustyegg.game</string>
     <key>CFBundleName</key><string>RustyEgg</string>
     <key>CFBundlePackageType</key><string>APPL</string>

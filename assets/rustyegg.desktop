@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RustyEgg
+Exec=rustyegg
+Icon=rustyegg
+Terminal=false
+Categories=Game;ArcadeGame;

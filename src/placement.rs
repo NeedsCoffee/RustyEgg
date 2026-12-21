@@ -34,6 +34,23 @@ pub fn center(window: &mut minifb::Window) {
     let hwnd = window.get_window_handle();
     // The borrowed window owns the handle for the duration of these calls.
     unsafe {
+        // The executable icon is resource 1. Windows owns the shared handles.
+        let instance =
+            windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+        for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let size = GetSystemMetricsForDpi(metric, GetDpiForWindow(hwnd));
+            let icon = LoadImageW(
+                instance,
+                std::ptr::without_provenance(1),
+                IMAGE_ICON,
+                size,
+                size,
+                LR_SHARED,
+            );
+            if !icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, kind as usize, icon as isize);
+            }
+        }
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,

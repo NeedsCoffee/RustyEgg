@@ -54,7 +54,7 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           bash tools/package-macos.sh
       - if: runner.os == 'Linux'
-        run: tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg
+        run: tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg -C ../../assets rustyegg.svg rustyegg.desktop
       - uses: actions/upload-artifact@v7
         with:
           name: RustyEgg-${{ runner.os }}
