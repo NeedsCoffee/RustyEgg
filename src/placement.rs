@@ -28,7 +28,9 @@ fn bounds(work: RECT, dpi: u32, frame: (i32, i32)) -> (i32, i32, i32, i32) {
     )
 }
 
-pub fn center(window: &minifb::Window) {
+pub fn center(window: &mut minifb::Window) {
+    // minifb registers its WM_SIZE handler on the first update.
+    window.update();
     let hwnd = window.get_window_handle();
     // The borrowed window owns the handle for the duration of these calls.
     unsafe {
@@ -60,6 +62,31 @@ pub fn center(window: &minifb::Window) {
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
+}
+
+#[test]
+fn skipped_intro_uses_full_client_area_on_first_frame() {
+    enable_dpi_awareness();
+    let options = minifb::WindowOptions {
+        resize: true,
+        scale_mode: minifb::ScaleMode::AspectRatioStretch,
+        ..Default::default()
+    };
+    // Force a startup resize even on a 100% DPI monitor.
+    let mut window = minifb::Window::new("Startup resize test", 320, 256, options).unwrap();
+    center(&mut window);
+    let mut pixels = vec![0; 640 * 512];
+    crate::intro::Intro::new().skip(&mut pixels);
+    window.update_with_buffer(&pixels, 640, 512).unwrap();
+    let mut client = RECT::default();
+    assert_ne!(
+        unsafe { GetClientRect(window.get_window_handle(), &mut client) },
+        0
+    );
+    assert_eq!(
+        window.get_size(),
+        (client.right as usize, client.bottom as usize)
+    );
 }
 
 #[test]

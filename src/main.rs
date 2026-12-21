@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut window = Window::new("RustyEgg", 640, 512, options)?;
     #[cfg(windows)]
-    placement::center(&window);
+    placement::center(&mut window);
     window.set_target_fps(100);
     let mut game = Game::desktop();
     let score_path = storage::directory()?.join("highscores.ini");
