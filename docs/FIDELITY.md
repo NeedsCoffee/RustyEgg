@@ -152,6 +152,14 @@ The generator counts instruction cycles including branch and page costs.
 The scheduler models the &1B10 clock reset and interrupt overhead. From
 the first &29DD to level 9, jsbeeb took 374.137501 seconds and Rust
 scheduled 374.132 seconds. Maximum absolute drift was 13.086 ms.
+
+The desktop loop waits before processing window events so the game reads
+fresh key states after each 100 Hz poll. The BBC routine at &1A3B still
+samples held keys once per movement update. A tap between scans can be
+missed. A jump pressed and released during a fall is not saved for landing.
+The replay measures simulation time independently of desktop polling and
+display latency.
+
 The bonus probe clears &39 at &29FF and measures the full countdown
 and redraw separately. The tests allow 2 ms and 3 ms respectively.
 

@@ -29,6 +29,20 @@ fn render(screen: &[u8], pixels: &mut [u32]) {
     }
 }
 
+fn wait_for_poll(next_poll: &mut Instant) {
+    const PERIOD: Duration = Duration::from_millis(10);
+    let delay = next_poll.saturating_duration_since(Instant::now());
+    if !delay.is_zero() {
+        std::thread::sleep(delay);
+    }
+    // Keep a 100 Hz cadence, skipping missed polls after a stall.
+    *next_poll += PERIOD;
+    let now = Instant::now();
+    if *next_poll <= now {
+        *next_poll = now + PERIOD;
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use Key::*;
     #[cfg(windows)]
@@ -41,7 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut window = Window::new("RustyEgg", 640, 512, options)?;
     #[cfg(windows)]
     placement::center(&mut window);
-    window.set_target_fps(100);
+    // minifb's limiter sleeps after processing keys, making the next scan stale.
+    window.set_target_fps(0);
     let mut game = Game::desktop();
     let score_path = storage::directory()?.join("highscores.ini");
     let key_path = score_path.with_file_name("keys.ini");
@@ -57,6 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut pixels = vec![0; 640 * 512];
     let mut intro = intro::Intro::new();
     let started = Instant::now();
+    let mut next_poll = started;
     let mut loader = true;
     let mut name = String::new();
     let mut next = Instant::now();
@@ -139,6 +155,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             render(&game.m[0x3000..0x8000], &mut pixels);
         }
+        wait_for_poll(&mut next_poll);
         window.update_with_buffer(&pixels, 640, 512)?;
     }
     Ok(())
