@@ -43,6 +43,14 @@ The game keeps its 5:4 aspect ratio. Close the window to exit.
 | Hold | H |
 | Abort while holding | Escape |
 
+### Missed jumps with PowerToys Quick Accent on Windows
+
+If you hold a letter key and press **Space** to jump, Quick Accent can
+intercept Space and open the accent picker. To prevent missed jumps,
+open **PowerToys Settings → Quick Accent** and add `RustyEgg` on its own
+line under **Excluded apps**. Leave off `.exe` so the exclusion covers
+both local builds and versioned downloads.
+
 ## User data
 
 Both INI files live in the following per-user directories.
