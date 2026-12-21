@@ -144,13 +144,18 @@ for each release. Pre-release suffixes and leading zeros are unsupported.
 
 Once all three platform jobs succeed, the release job checks the binaries
 and publishes a GitHub release with generated notes and three attachments.
+The **What's new** section lists each non-merge commit subject since the
+latest published stable GitHub release, oldest first. Write subjects for
+readers of the release notes. The previous release must be an ancestor
+of the build. The notes also link to the full comparison on GitHub.
 Only that job requests write access to repository contents. It uses the
 built-in GitHub token. No personal access token is required. Branch pushes,
 pull requests and manual runs never publish.
 
 To rehearse, select **Actions → Desktop builds → Run workflow**, choose
 main and enter a sample tag such as `v1.2.3` in the optional preview field.
-The **Release-preview** artifact contains the three versioned downloads.
+Read the notes in the run summary or download **Release-preview** for
+`release-notes.md` and the three versioned downloads under `dist/`.
 No tag or release is created. If a real tagged build fails, inspect the
 failed job and use **Re-run failed jobs** for transient errors. An existing
 published release is never overwritten.

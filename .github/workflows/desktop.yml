@@ -75,6 +75,32 @@ jobs:
     env:
       VERSION_TAG: ${{ inputs.preview_tag || github.ref_name }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Generate release notes from commit subjects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          git merge-base --is-ancestor "refs/tags/$previous" "$GITHUB_SHA"
+          git log --reverse --no-merges --format='- %s' "refs/tags/$previous..$GITHUB_SHA" > changes.md
+          {
+            echo "## What's new"
+            echo
+            if [[ -s changes.md ]]; then
+              cat changes.md
+            else
+              echo "No changes since $previous."
+            fi
+            echo
+            echo "Windows x64, Linux x86-64 and universal macOS builds. The macOS app is ad hoc signed and is not notarised."
+            echo
+            echo "[Full changelog]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME)"
+          } > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8
         with:
           pattern: RustyEgg-*
@@ -102,7 +128,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: Release-preview
-          path: dist/*
+          path: |
+            dist/*
+            release-notes.md
           if-no-files-found: error
       - name: Publish the tested binaries
         if: github.event_name == 'push'
@@ -112,6 +140,6 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/commits/$VERSION_TAG" --jq .sha)" = "$GITHUB_SHA"
-          gh release create "$VERSION_TAG" dist/* --verify-tag --generate-notes \
+          gh release create "$VERSION_TAG" dist/* --verify-tag \
             --title "RustyEgg ${VERSION_TAG#v}" \
-            --notes "Windows x64, Linux x86-64 and universal macOS builds. The macOS app is ad hoc signed and is not notarised."
+            --notes-file release-notes.md
