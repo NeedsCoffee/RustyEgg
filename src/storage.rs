@@ -43,3 +43,12 @@ fn per_user_storage() {
         Some(home.join("Library/Application Support"))
     );
 }
+
+// Replace the old file only after the entire new file has been written.
+pub fn save(path: &std::path::Path, text: String) -> io::Result<()> {
+    use std::fs;
+    fs::create_dir_all(path.parent().unwrap())?;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, text)?;
+    fs::rename(temp, path)
+}

@@ -24,6 +24,12 @@ fn logo_vertices() -> Vec<u8> {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(native_windows)");
+    if cfg!(not(feature = "portable"))
+        && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+    {
+        println!("cargo:rustc-cfg=native_windows");
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     bytecode::compile(&out);
     fs::write(out.join("logo.bin"), logo_vertices()).unwrap();

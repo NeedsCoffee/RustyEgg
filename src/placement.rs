@@ -28,10 +28,14 @@ fn bounds(work: RECT, dpi: u32, frame: (i32, i32)) -> (i32, i32, i32, i32) {
     )
 }
 
+#[cfg(not(native_windows))]
 pub fn center(window: &mut minifb::Window) {
     // minifb registers its WM_SIZE handler on the first update.
     window.update();
-    let hwnd = window.get_window_handle();
+    center_handle(window.get_window_handle());
+}
+
+pub fn center_handle(hwnd: windows_sys::Win32::Foundation::HWND) {
     // The borrowed window owns the handle for the duration of these calls.
     unsafe {
         // The executable icon is resource 1. Windows owns the shared handles.
@@ -81,6 +85,7 @@ pub fn center(window: &mut minifb::Window) {
     }
 }
 
+#[cfg(not(native_windows))]
 #[test]
 fn skipped_intro_uses_full_client_area_on_first_frame() {
     enable_dpi_awareness();

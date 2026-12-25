@@ -75,10 +75,20 @@ pub fn compile(out: &Path) {
     let mut blocks = Vec::new();
     let mut code = Vec::new();
     let mut ops = Vec::new();
+    let mut sprites = String::new();
+    let mut sprite_block = false;
     for line in source.lines().skip(2) {
         if let Some(label) = line.strip_suffix("=>{") {
             let pc = u16::from_str_radix(label.strip_prefix("0x").unwrap(), 16).unwrap();
+            sprite_block = matches!(pc, 0x192b | 0x1935 | 0x193f | 0x194b);
             blocks.push((pc, u16::try_from(code.len()).unwrap()));
+            if !sprite_block {
+                continue;
+            }
+        }
+        if sprite_block {
+            sprites.push_str(line);
+            sprites.push('\n');
             continue;
         }
         if line == "}," || line.starts_with("_=>panic!") {
@@ -106,12 +116,37 @@ pub fn compile(out: &Path) {
         code[offset] = u8::try_from(id).unwrap();
     }
     assert!(blocks.windows(2).all(|w| w[0].0 < w[1].0));
-    fs::write(out.join("program.bin"), code).unwrap();
-    let mut dispatch = format!("static BLOCKS:&[(u16,u16)]=&{blocks:?};\n");
+    fs::write(out.join("program.bin"), &code).unwrap();
+    // Address increments and instruction lengths fit in a byte. A zero
+    // length skips a gap or a directly compiled block without mapping it.
+    let mut spans = Vec::new();
+    let mut previous = 0;
+    for (i, &(address, start)) in blocks.iter().enumerate() {
+        let end = blocks.get(i + 1).map_or(code.len(), |b| usize::from(b.1));
+        let length = u8::try_from(end - usize::from(start)).unwrap();
+        let mut gap = address - previous;
+        while gap > 255 {
+            spans.push((255, 0));
+            gap -= 255;
+        }
+        spans.push((gap as u8, length));
+        previous = address;
+    }
+    let mut dispatch = format!(
+        "#[cfg(test)] static BLOCKS:&[(u16,u16)]=&{blocks:?};\n\
+         const LAST_BLOCK:usize={previous};\n\
+         static SPANS:&[(u8,u8)]=&{spans:?};\n"
+    );
+    // The inner sprite loop accounts for most calls on the gameplay replay.
+    // Compile those arms verbatim, preserving the cycle checks between them.
+    dispatch.push_str("#[inline]\n#[allow(unused_parens,clippy::all)]\n");
+    dispatch.push_str("fn advance(g:&mut Game,block:u16)->u16 {match block {\n");
+    dispatch.push_str(&sprites);
+    dispatch.push_str("_=>interpret(g,block)}}\n");
     dispatch.push_str(
         r#"
 #[allow(unused_parens,clippy::all)]
-fn advance(g:&mut Game,block:u16)->u16 {
+fn interpret(g:&mut Game,block:u16)->u16 {
     let mut pc=program_offset(block);
     let code=include_bytes!(concat!(env!("OUT_DIR"),"/program.bin"));
     let read_byte=|pc:&mut usize|{let b=code[*pc];*pc+=1;b};

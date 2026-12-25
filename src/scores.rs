@@ -1,8 +1,8 @@
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use rustyegg::game::Game;
 use rustyegg::game::HighScores;
 use std::io;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use std::{fs, path::Path};
 
 pub fn parse(text: &str) -> Option<HighScores> {
@@ -33,7 +33,7 @@ pub fn parse(text: &str) -> Option<HighScores> {
     lines.next().is_none().then_some(scores)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -48,22 +48,23 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
 pub fn encode(scores: &HighScores) -> io::Result<String> {
     let mut text = String::from("[HighScores]\n");
     for (index, row) in scores.as_chunks::<16>().0.iter().enumerate() {
-        let digits: String = row[..8].iter().map(|d| char::from(b'0' + d)).collect();
+        text.push_str(&(index + 1).to_string());
+        text.push('=');
+        text.extend(row[..8].iter().map(|d| char::from(b'0' + d)));
+        text.push(',');
         let name = std::str::from_utf8(&row[8..]).unwrap().trim_end();
-        text.push_str(&format!("{}={digits},{name}\n", index + 1));
+        text.push_str(name);
+        text.push('\n');
     }
     Ok(text)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn save(path: &Path, scores: &HighScores) -> io::Result<()> {
-    let text = encode(scores)?;
-    fs::create_dir_all(path.parent().unwrap())?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, text)?;
-    fs::rename(temp, path)
+    crate::storage::save(path, encode(scores)?)
 }
 
+#[cfg(not(native_windows))]
 #[test]
 fn score_survives_restart() {
     let path = std::env::temp_dir().join(format!(

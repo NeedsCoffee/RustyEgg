@@ -9,17 +9,19 @@ mod keymap;
 mod loader_audio;
 mod loader_logo;
 mod loader_text;
+#[cfg(native_windows)]
+mod native;
 #[cfg(windows)]
 mod placement;
 #[cfg(windows)]
 mod repaint;
 mod scores;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 mod storage;
 #[cfg(target_arch = "wasm32")]
 mod web;
 use keymap::Key;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use minifb::{KeyRepeat, Window, WindowOptions};
 use rustyegg::game::Game;
 #[cfg(not(target_arch = "wasm32"))]
@@ -145,8 +147,26 @@ fn wait_for_poll(next_poll: &mut Instant) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[cfg(native_windows)]
+fn main() -> std::process::ExitCode {
+    native::run()
+}
+
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
+fn main() -> std::process::ExitCode {
+    // Format errors only on failure, without linking every error type's
+    // Debug implementation and dynamic error vtable into the desktop app.
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
+fn run() -> Result<(), String> {
     #[cfg(windows)]
     placement::enable_dpi_awareness();
     let options = WindowOptions {
@@ -154,13 +174,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scale_mode: minifb::ScaleMode::AspectRatioStretch,
         ..WindowOptions::default()
     };
-    let mut window = Window::new("RustyEgg", 640, 512, options)?;
+    let mut window = Window::new("RustyEgg", 640, 512, options).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     placement::center(&mut window);
     // minifb's limiter sleeps after processing keys, making the next scan stale.
     window.set_target_fps(0);
     let mut game = Game::desktop();
-    let score_path = storage::directory()?.join("highscores.ini");
+    let score_path = storage::directory()
+        .map_err(|e| e.to_string())?
+        .join("highscores.ini");
     let key_path = score_path.with_file_name("keys.ini");
     if let Err(error) = keymap::load(&key_path, &mut game) {
         window.set_title(&format!("RustyEgg - Could not load keys ({error})"));
@@ -187,7 +209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         for command in session.commands.drain(..) {
             if let Some((_, sender)) = &audio {
-                sender.send(command)?;
+                sender.send(command).map_err(|e| e.to_string())?;
             }
         }
         let game = &mut session.game;
@@ -218,7 +240,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(windows)]
         if presented == Some(size)
             && let Some(frame) = session.display.compact_frame(size)
-            && repaint::bands(&window, frame, size.0, session.display.dirty_bands())
+            && repaint::bands(
+                window.get_window_handle(),
+                frame,
+                size.0,
+                session.display.dirty_bands(),
+            )
         {
             window.update();
             continue;
@@ -226,10 +253,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         presented = Some(size);
         #[cfg(windows)]
         if let Some(frame) = session.display.compact_frame(size) {
-            window.update_with_buffer(frame, 320, 256)?;
+            window
+                .update_with_buffer(frame, 320, 256)
+                .map_err(|e| e.to_string())?;
             continue;
         }
-        window.update_with_buffer(&session.pixels, 640, 512)?;
+        window
+            .update_with_buffer(&session.pixels, 640, 512)
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

@@ -1,16 +1,24 @@
 """Build the exact static site deployed by GitHub Pages."""
 from base64 import b64encode
+import argparse
 import shutil
 import subprocess
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 target = Path("target")
-subprocess.run(["cargo", "build", "--locked", "--release", "--target",
-                "wasm32-unknown-unknown", "--target-dir", target], check=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--minimal", action="store_true", help="rebuild std with nightly Rust")
+if parser.parse_args().minimal:
+    from build_minimal import build
+    release = build("wasm32-unknown-unknown")
+else:
+    subprocess.run(["cargo", "build", "--locked", "--release", "--target",
+                    "wasm32-unknown-unknown", "--target-dir", target], check=True)
+    release = target / "wasm32-unknown-unknown/release"
 site = target / "site"
 shutil.copytree("web", site, dirs_exist_ok=True)
-for path in [target / "wasm32-unknown-unknown/release/rustyegg.wasm",
+for path in [release / "rustyegg.wasm",
              "assets/rustyegg.svg", "docs/screenshots/gameplay.png"]:
     shutil.copy2(path, site)
 

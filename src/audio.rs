@@ -1,7 +1,7 @@
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use std::sync::mpsc::{self, Sender};
 #[derive(Default)]
 struct Voice {
@@ -256,36 +256,33 @@ impl Mixer {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 type Playback = (cpal::Stream, Sender<Command>);
-#[cfg(not(target_arch = "wasm32"))]
-pub fn start() -> Result<Playback, Box<dyn std::error::Error>> {
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
+#[inline(never)]
+pub fn start() -> Result<Playback, String> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("No audio output")?;
     use cpal::SampleFormat::*;
-    let supported = device.default_output_config()?;
+    let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let config = supported.config();
-    match supported.sample_format() {
-        F32 => playback::<f32>(&device, config),
-        F64 => playback::<f64>(&device, config),
-        I8 => playback::<i8>(&device, config),
-        I16 => playback::<i16>(&device, config),
-        I32 => playback::<i32>(&device, config),
-        I64 => playback::<i64>(&device, config),
-        U8 => playback::<u8>(&device, config),
-        U16 => playback::<u16>(&device, config),
-        U32 => playback::<u32>(&device, config),
-        U64 => playback::<u64>(&device, config),
-        other => Err(format!("Unsupported output format {other}").into()),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn playback<T: cpal::SizedSample + cpal::FromSample<f32>>(
-    device: &cpal::Device,
-    config: cpal::StreamConfig,
-) -> Result<Playback, Box<dyn std::error::Error>> {
+    // Share stream setup and command handling across all device formats.
+    // Only the conversion at the end of each buffer depends on the sample type.
+    let format = supported.sample_format();
+    let render: fn(&mut cpal::Data, usize, &mut Mixer) = match format {
+        F32 => render_samples::<f32>,
+        F64 => render_samples::<f64>,
+        I8 => render_samples::<i8>,
+        I16 => render_samples::<i16>,
+        I32 => render_samples::<i32>,
+        I64 => render_samples::<i64>,
+        U8 => render_samples::<u8>,
+        U16 => render_samples::<u16>,
+        U32 => render_samples::<u32>,
+        U64 => render_samples::<u64>,
+        other => return Err(format!("Unsupported output format {other}")),
+    };
     let rate = config.sample_rate.0;
     let channels = config.channels as usize;
     let (tx, rx) = mpsc::channel::<Command>();
@@ -293,21 +290,34 @@ fn playback<T: cpal::SizedSample + cpal::FromSample<f32>>(
         return Err("Output rate exceeds the internal clock".into());
     }
     let mut mixer = Mixer::new(rate);
-    let stream = device.build_output_stream(
-        &config,
-        move |data: &mut [T], _| {
-            for command in rx.try_iter() {
-                mixer.command(command, data.len() / channels);
-            }
-            for frame in data.chunks_mut(channels) {
-                frame.fill(T::from_sample(mixer.sample()));
-            }
-        },
-        |e| eprintln!("Audio output failed {e}"),
-        None,
-    )?;
-    stream.play()?;
+    let stream = device
+        .build_output_stream_raw(
+            &config,
+            format,
+            move |data, _| {
+                for command in rx.try_iter() {
+                    mixer.command(command, data.len() / channels);
+                }
+                render(data, channels, &mut mixer);
+            },
+            |e| eprintln!("Audio output failed {e}"),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
     Ok((stream, tx))
+}
+
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
+fn render_samples<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    data: &mut cpal::Data,
+    channels: usize,
+    mixer: &mut Mixer,
+) {
+    let samples = data.as_slice_mut::<T>().expect("output format changed");
+    for frame in samples.chunks_mut(channels) {
+        frame.fill(T::from_sample(mixer.sample()));
+    }
 }
 
 #[test]

@@ -123,9 +123,18 @@ page-crossing penalties and flag updates stay in the shared operation.
 The interpreter returns to [Game::step](../src/game.rs) at the same
 continuations as the original dispatcher, including implicit fallthroughs.
 
-The build emits a 7,638-byte instruction stream and 676 address/offset
-pairs. A shared lookup table expands those pairs on first use. The original
-dispatcher is compiled directly only in tests, which compare every block
+Four sprite blocks (&192B, &1935, &193F and &194B) accounted for 79% of
+the 26,817,605 dispatches on the recorded route. The compiler copies those
+four match arms verbatim into the shared Rust dispatcher. Each still returns
+to the game loop separately so cycle limits apply at the same boundaries.
+The other 672 blocks use a 7,570-byte instruction stream, down from 7,638
+bytes in 1.1.0. Compiled code for the four blocks adds to executable size.
+
+A shared lookup table expands pairs of one-byte address increments and
+block lengths on first use. A zero length advances the address without
+assigning a bytecode offset, covering gaps and directly compiled blocks.
+The complete
+original dispatcher is compiled only in tests, which compare every block
 under all eight combinations of carry, zero and negative flags. Reachable
 6502 instruction bytes remain cleared in data.bin.
 The startup copy is applied during generation. Stack offsets and flags

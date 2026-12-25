@@ -50,13 +50,18 @@ pub struct Game {
 }
 include!(concat!(env!("OUT_DIR"), "/dispatch.rs"));
 
-// Keep only the sparse address pairs in the executable. Expand them once
+// Expand the address increments and block lengths once at startup
 // so that each branch and MOS return needs a single indexed lookup.
 fn program_offset(block: u16) -> usize {
     static OFFSETS: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(|| {
-        let mut offsets = vec![u16::MAX; usize::from(BLOCKS.last().unwrap().0) + 1];
-        for &(address, offset) in BLOCKS {
-            offsets[usize::from(address)] = offset;
+        let mut offsets = vec![u16::MAX; LAST_BLOCK + 1];
+        let (mut address, mut offset) = (0, 0);
+        for &(gap, length) in SPANS {
+            address += usize::from(gap);
+            if length != 0 {
+                offsets[address] = offset;
+                offset += u16::from(length);
+            }
         }
         offsets
     });

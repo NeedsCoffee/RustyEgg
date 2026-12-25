@@ -1,12 +1,16 @@
 use windows_sys::Win32::Graphics::Gdi::*;
 
-// minifb retains the full compact frame for expose paints. Only bypass
+// Keep the full compact frame available for expose paints. Only bypass
 // full submission when the client and source dimensions are unchanged.
-pub fn bands(window: &minifb::Window, frame: &[u32], width: usize, mask: u32) -> bool {
+pub fn bands(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    frame: &[u32],
+    width: usize,
+    mask: u32,
+) -> bool {
     if mask.count_ones() >= 20 {
         return false;
     }
-    let hwnd = window.get_window_handle();
     unsafe {
         let dc = GetDC(hwnd);
         if dc.is_null() {

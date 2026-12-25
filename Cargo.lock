@@ -825,7 +825,9 @@ name = "rustyegg"
 version = "1.0.0"
 dependencies = [
  "cpal",
+ "dasp_sample",
  "minifb",
+ "windows",
  "windows-sys 0.61.2",
  "winresource",
 ]

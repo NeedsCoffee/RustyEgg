@@ -56,8 +56,7 @@ impl Browser {
 
 #[unsafe(no_mangle)]
 pub fn init() {
-    for &(key, _) in keymap::KEYS {
-        let name = format!("{key:?}");
+    for (key, _, name) in keymap::named_keys() {
         unsafe { register_key(key as usize, name.as_ptr(), name.len()) }
     }
 }

@@ -20,8 +20,8 @@ If using a source ZIP,
 extract it and open a terminal in the directory containing Cargo.toml.
 Run all commands from that directory. Build output goes into target/
 unless CARGO_TARGET_DIR is set. The packaging scripts expect the default.
-The original SSD, ROMs, Node.js, Python and jsbeeb are unnecessary for
-building or playing. Only the optional launch check uses Python 3.
+The normal desktop build needs no original SSD, ROMs, Node.js, Python
+or jsbeeb. The optional minimal build and launch check use Python 3.
 
 ## Standalone builds
 
@@ -29,11 +29,35 @@ Rust draws the opening and synthesises its sound. Cargo calculates the logo
 vertices and emits initialisers for populated BBC memory ranges. The executable
 needs no separate files. Only tests read `assets/intro.bin` and `assets/intro.pcm`.
 
-Use `cargo build --profile compact --locked` for the smallest executable.
-It goes in `target/compact/`. The regular release profile prioritises runtime
-speed and is used for the published desktop downloads. Both profiles use
-the same game logic and asset data. Run `cargo test --profile compact --locked`
-to check the size-optimised build.
+The stable release profile uses size optimisation, link-time optimisation
+and stripped symbols. The older `--profile compact` command still works and
+uses the same settings in `target/compact/`.
+
+### Optional minimal builds
+
+For a smaller standalone binary, rebuild the Rust standard library with
+the game. This requires nightly Rust and its source component. The commands
+below leave the default toolchain and the normal release output unchanged.
+
+```sh
+rustup toolchain install nightly --profile minimal --component rust-src
+python3 tools/build_minimal.py
+```
+
+Use `python` on Windows. The script prints the output directory under
+`target/minimal/<target>/release/`. The usual platform dependencies still
+apply. For the minimal browser build, run the following instead of the
+normal site build, then run the same web parity checks described below.
+
+```sh
+rustup target add wasm32-unknown-unknown --toolchain nightly
+python3 tools/build-web.py --minimal
+```
+
+Both browser builds write `target/site/`. Minimal builds abort immediately
+on a panic and omit panic locations and backtraces. Use the stable build
+for diagnostics. The nightly options are experimental. Release automation
+continues to use stable Rust.
 
 ## Windows x64
 
@@ -49,6 +73,33 @@ cargo build --release --locked
 
 The standalone GUI executable can be copied out of the build directory.
 Windows handles DPI scaling and the app centres itself in the work area.
+
+### Native Windows experiment
+
+The optional backend uses Win32 for the window, keyboard and save files,
+GDI for presentation and event-driven shared-mode WASAPI for audio.
+It uses the same Rust session, renderer, mixer, sample conversions and INI
+formats as the portable build. Both use the same per-user files.
+
+On Windows, disabling the default `portable` feature selects this backend.
+Linux, macOS and WebAssembly retain their existing backends. Run these
+checks on a Windows desktop where the test window can be displayed.
+
+```powershell
+cargo test --release --locked --no-default-features
+cargo run --release --locked --no-default-features
+```
+
+For the smallest executable, install the nightly prerequisites above and run
+
+```powershell
+python tools/build_minimal.py --native-windows
+.\target\minimal-native\x86_64-pc-windows-msvc\release\rustyegg.exe
+```
+
+This writes a separate build and has the same diagnostic limitations as
+the other minimal builds. Use the normal build for detailed error messages.
+The default desktop downloads still use minifb and CPAL.
 
 ## Linux
 

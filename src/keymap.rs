@@ -1,85 +1,96 @@
 use Key::*;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub use minifb::Key;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use rustyegg::game::Game;
 use std::io;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use std::{fs, path::Path};
-// Keep browser key identities and BBC scan order tied to the desktop table.
+// One scan order for every backend. Columns are the saved key name, BBC
+// key number and physical Win32 scan code (bit 8 marks extended keys).
 macro_rules! keyboard {
-    ($(($key:ident, $code:literal),)*) => {
-        #[cfg(target_arch = "wasm32")]
+    ($(($key:ident, $code:literal, $scan:literal),)*) => {
+        #[cfg(any(native_windows, target_arch = "wasm32"))]
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub enum Key { $($key,)* }
+        #[cfg(native_windows)]
+        pub const SCANS: &[usize] = &[$($scan,)*];
+        const NAMES: &str = concat!($(stringify!($key), "\0",)*);
         pub const KEYS: &[(Key, u8)] = &[$(($key, $code),)*];
     };
 }
 keyboard! {
-    (A, 0x41),
-    (B, 0x64),
-    (C, 0x52),
-    (D, 0x32),
-    (E, 0x22),
-    (F, 0x43),
-    (G, 0x53),
-    (H, 0x54),
-    (I, 0x25),
-    (J, 0x45),
-    (K, 0x46),
-    (L, 0x56),
-    (M, 0x65),
-    (N, 0x55),
-    (O, 0x36),
-    (P, 0x37),
-    (Q, 0x10),
-    (R, 0x33),
-    (S, 0x51),
-    (T, 0x23),
-    (U, 0x35),
-    (V, 0x63),
-    (W, 0x21),
-    (X, 0x42),
-    (Y, 0x44),
-    (Z, 0x61),
-    (Key0, 0x27),
-    (Key1, 0x30),
-    (Key2, 0x31),
-    (Key3, 0x11),
-    (Key4, 0x12),
-    (Key5, 0x13),
-    (Key6, 0x34),
-    (Key7, 0x24),
-    (Key8, 0x15),
-    (Key9, 0x26),
-    (Space, 0x62),
-    (Enter, 0x49),
-    (LeftShift, 0),
-    (LeftCtrl, 1),
-    (Tab, 0x60),
-    (Escape, 0x70),
-    (Left, 0x19),
-    (Right, 0x79),
-    (Up, 0x39),
-    (Down, 0x29),
-    (Comma, 0x66),
-    (Period, 0x67),
-    (Slash, 0x68),
-    (Backspace, 0x59),
-    (Semicolon, 0x57),
-    (Minus, 0x17),
-    (LeftBracket, 0x38),
-    (RightBracket, 0x58),
-    (F1, 0x71),
-    (F2, 0x72),
-    (F3, 0x73),
-    (F4, 0x14),
-    (F5, 0x74),
-    (F6, 0x75),
-    (F7, 0x16),
-    (F8, 0x76),
-    (F9, 0x77),
-    (F10, 0x20),
+    (A, 0x41, 0x01E),
+    (B, 0x64, 0x030),
+    (C, 0x52, 0x02E),
+    (D, 0x32, 0x020),
+    (E, 0x22, 0x012),
+    (F, 0x43, 0x021),
+    (G, 0x53, 0x022),
+    (H, 0x54, 0x023),
+    (I, 0x25, 0x017),
+    (J, 0x45, 0x024),
+    (K, 0x46, 0x025),
+    (L, 0x56, 0x026),
+    (M, 0x65, 0x032),
+    (N, 0x55, 0x031),
+    (O, 0x36, 0x018),
+    (P, 0x37, 0x019),
+    (Q, 0x10, 0x010),
+    (R, 0x33, 0x013),
+    (S, 0x51, 0x01F),
+    (T, 0x23, 0x014),
+    (U, 0x35, 0x016),
+    (V, 0x63, 0x02F),
+    (W, 0x21, 0x011),
+    (X, 0x42, 0x02D),
+    (Y, 0x44, 0x015),
+    (Z, 0x61, 0x02C),
+    (Key0, 0x27, 0x00B),
+    (Key1, 0x30, 0x002),
+    (Key2, 0x31, 0x003),
+    (Key3, 0x11, 0x004),
+    (Key4, 0x12, 0x005),
+    (Key5, 0x13, 0x006),
+    (Key6, 0x34, 0x007),
+    (Key7, 0x24, 0x008),
+    (Key8, 0x15, 0x009),
+    (Key9, 0x26, 0x00A),
+    (Space, 0x62, 0x039),
+    (Enter, 0x49, 0x01C),
+    (LeftShift, 0, 0x02A),
+    (LeftCtrl, 1, 0x01D),
+    (Tab, 0x60, 0x00F),
+    (Escape, 0x70, 0x001),
+    (Left, 0x19, 0x14B),
+    (Right, 0x79, 0x14D),
+    (Up, 0x39, 0x148),
+    (Down, 0x29, 0x150),
+    (Comma, 0x66, 0x033),
+    (Period, 0x67, 0x034),
+    (Slash, 0x68, 0x035),
+    (Backspace, 0x59, 0x00E),
+    (Semicolon, 0x57, 0x027),
+    (Minus, 0x17, 0x00C),
+    (LeftBracket, 0x38, 0x01A),
+    (RightBracket, 0x58, 0x01B),
+    (F1, 0x71, 0x03B),
+    (F2, 0x72, 0x03C),
+    (F3, 0x73, 0x03D),
+    (F4, 0x14, 0x03E),
+    (F5, 0x74, 0x03F),
+    (F6, 0x75, 0x040),
+    (F7, 0x16, 0x041),
+    (F8, 0x76, 0x042),
+    (F9, 0x77, 0x043),
+    (F10, 0x20, 0x044),
+}
+
+// The browser and saved key files use the same stable names and scan order.
+pub fn named_keys() -> impl Iterator<Item = (Key, u8, &'static str)> {
+    KEYS.iter()
+        .zip(NAMES.split_terminator('\0'))
+        .map(|(&(key, code), name)| (key, code, name))
 }
 
 // Stored in BBC addresses &61 through &65.
@@ -94,7 +105,7 @@ pub fn parse(text: &str) -> Option<[u8; 5]> {
     for line in lines {
         let (action, name) = line.split_once('=')?;
         let i = ACTIONS.iter().position(|a| *a == action)?;
-        let &(key, code) = KEYS.iter().find(|(key, _)| format!("{key:?}") == name)?;
+        let (key, code, _) = named_keys().find(|&(_, _, label)| label == name)?;
         if key == H || keys[i].is_some() || keys.contains(&Some(code)) {
             return None;
         }
@@ -106,7 +117,7 @@ pub fn parse(text: &str) -> Option<[u8; 5]> {
     Some(keys.map(Option::unwrap))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -119,24 +130,23 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
 pub fn encode(keys: [u8; 5]) -> io::Result<String> {
     let mut text = String::from("[Keys]\n");
     for (action, code) in ACTIONS.into_iter().zip(keys) {
-        let (key, _) = KEYS
-            .iter()
-            .find(|(_, k)| *k == code)
+        let (_, _, name) = named_keys()
+            .find(|&(_, k, _)| k == code)
             .ok_or(io::ErrorKind::InvalidData)?;
-        text.push_str(&format!("{action}={key:?}\n"));
+        text.push_str(action);
+        text.push('=');
+        text.push_str(name);
+        text.push('\n');
     }
     Ok(text)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn save(path: &Path, keys: [u8; 5]) -> io::Result<()> {
-    let text = encode(keys)?;
-    fs::create_dir_all(path.parent().unwrap())?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, text)?;
-    fs::rename(temp, path)
+    crate::storage::save(path, encode(keys)?)
 }
 
+#[cfg(not(native_windows))]
 #[test]
 fn saved_keys_survive_restart() {
     let path = std::env::temp_dir().join(format!(
