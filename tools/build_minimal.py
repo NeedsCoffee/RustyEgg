@@ -6,9 +6,10 @@ import subprocess
 
 
 def build(target=None, *, native_windows=False):
+    toolchain = "+" + os.environ.get("RUSTYEGG_NIGHTLY", "nightly")
     if target is None:
         target = subprocess.check_output(
-            ["rustc", "+nightly", "--print", "host-tuple"], text=True
+            ["rustc", toolchain, "--print", "host-tuple"], text=True
         ).strip()
     if native_windows and "-windows-" not in target:
         raise SystemExit("--native-windows requires a Windows target")
@@ -17,7 +18,7 @@ def build(target=None, *, native_windows=False):
     # shipped code. Cargo's build scripts still need the host runtime.
     flags = "-Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none"
     subprocess.run([
-        "cargo", "+nightly", "build", "--release", "--locked",
+        "cargo", toolchain, "build", "--release", "--locked",
         *(["--no-default-features"] if native_windows else []),
         "-Zbuild-std=std,panic_abort", "-Zbuild-std-features=",
         "--target", target, "--target-dir", output,

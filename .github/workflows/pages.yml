@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: read
+env:
+  RUSTYEGG_NIGHTLY: nightly-2026-12-25
 
 jobs:
   build:
@@ -17,8 +19,9 @@ jobs:
           persist-credentials: false
       - name: Install native test dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev pkg-config
-      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
-      - run: python3 tools/build-web.py
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install "$RUSTYEGG_NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
+      - run: python3 tools/build-web.py --minimal
       - name: Compare browser frames and audio with the desktop game
         run: |
           cargo test --release --locked --bin rustyegg web_reference -- --ignored

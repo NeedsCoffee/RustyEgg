@@ -21,7 +21,7 @@ extract it and open a terminal in the directory containing Cargo.toml.
 Run all commands from that directory. Build output goes into target/
 unless CARGO_TARGET_DIR is set. The packaging scripts expect the default.
 The normal desktop build needs no original SSD, ROMs, Node.js, Python
-or jsbeeb. The optional minimal build and launch check use Python 3.
+or jsbeeb. The minimal build and launch check use Python 3.
 
 ## Standalone builds
 
@@ -33,7 +33,7 @@ The stable release profile uses size optimisation, link-time optimisation
 and stripped symbols. The older `--profile compact` command still works and
 uses the same settings in `target/compact/`.
 
-### Optional minimal builds
+### Minimal Windows and browser releases
 
 For a smaller standalone binary, rebuild the Rust standard library with
 the game. This requires nightly Rust and its source component. The commands
@@ -56,8 +56,11 @@ python3 tools/build-web.py --minimal
 
 Both browser builds write `target/site/`. Minimal builds abort immediately
 on a panic and omit panic locations and backtraces. Use the stable build
-for diagnostics. The nightly options are experimental. Release automation
-continues to use stable Rust.
+for diagnostics. Release automation sets `RUSTYEGG_NIGHTLY` to
+`nightly-2026-12-25` for the Windows and browser packages. To reproduce
+that toolchain locally, install that dated nightly instead of `nightly` in
+the commands above and set the same environment variable. Linux and macOS
+packages use stable Rust.
 
 ## Windows x64
 
@@ -74,9 +77,9 @@ cargo build --release --locked
 The standalone GUI executable can be copied out of the build directory.
 Windows handles DPI scaling and the app centres itself in the work area.
 
-### Native Windows experiment
+### Native Windows release
 
-The optional backend uses Win32 for the window, keyboard and save files,
+The Windows download uses Win32 for the window, keyboard and save files,
 GDI for presentation and event-driven shared-mode WASAPI for audio.
 It uses the same Rust session, renderer, mixer, sample conversions and INI
 formats as the portable build. Both use the same per-user files.
@@ -99,7 +102,9 @@ python tools/build_minimal.py --native-windows
 
 This writes a separate build and has the same diagnostic limitations as
 the other minimal builds. Use the normal build for detailed error messages.
-The default desktop downloads still use minifb and CPAL.
+The native release uses a Windows audio worker and enters Rust through
+the system C runtime when built with panic abort. The default Cargo build
+keeps the portable minifb and CPAL backend.
 
 ## Linux
 
@@ -169,7 +174,8 @@ cargo clippy --locked --release --all-targets -- -D warnings
 
 The second test command prints timing and audio statistics. The tests use
 the recorded data in `tests/fixtures/` and the opening captures in `assets/`.
-They need no window or audio device.
+The default tests need no window or audio device. The Windows native
+backend also has a window test that requires an interactive desktop.
 See [BBC fidelity](FIDELITY.md) for the comparisons and their limits.
 For manual testing, check the opening, Escape skip, Space, S and player
 selection. Resize the window, try movement and jumping, then check that
@@ -179,7 +185,8 @@ a completed key remap survives a restart. See [controls](../README.md).
 
 The [desktop workflow](../.github/workflows/desktop.yml) runs on pushes,
 pull requests and manual dispatch. Each runner executes the tests and
-builds a release. Linux and macOS launch the native executable for 27
+builds a release. Windows packages the native executable. The browser
+release and Pages use the same minimal WebAssembly build. Linux and macOS launch the native executable for 27
 seconds to catch startup exits. This does not verify interactive input,
 physical sound or the contents of the window. macOS also builds both
 architectures and checks the bundle signature.

@@ -26,21 +26,25 @@ against the same disk image running in the jsbeeb BBC Micro emulator.
 
 With Rust and the platform prerequisites installed, run `cargo run --release --locked`.
 
-## What's new in 1.1.0
+## What's new in 1.2.0
 
-RustyEgg now draws the BBC BASIC opening and synthesises its sound as it
-runs. The original recordings stay in the test suite so we can check every
-field and sample without shipping them in the game.
+All 676 blocks of BBC gameplay now run as native Rust routines. Movement,
+collisions, scoring and sound timing still follow the original update order.
+The compact interpreter runs alongside the new engine in tests.
 
-The renderer tracks which parts of the BBC screen changed. Windows can
-repaint just those strips at supported window sizes, and the browser skips
-unchanged frames. The sound chip also does less work between tone changes.
-Input polling stays at 100 Hz.
+The Windows x64 executable is **97 KiB** in our local production build,
+down from 373 KiB in 1.1.0. The WebAssembly module shrank from 137 to
+79 KiB. These are unpacked sizes. The Windows build uses Win32 for input
+and presentation and WASAPI for audio.
 
-The same translated gameplay routines now compile to compact instructions.
-See [how much smaller the builds are and how we checked gameplay, pixels
-and sound](docs/FIDELITY.md#version-110-comparisons).
-Controls and saved scores work as before.
+In a paired benchmark the first native engine ran the level-nine route
+about 12.5 times faster than the compact interpreter. Further changes
+cut simulation time by another 15% in a separate comparison. Whole-game
+CPU measurements varied too much to establish a change.
+
+The replay matched at all 11,862 steps. The browser comparison also
+matched 6,000 pixel buffers and 2,880,000 audio samples. Existing controls
+and save files still work. See the [measurements and test coverage](docs/FIDELITY.md#native-gameplay).
 
 ## Playing
 

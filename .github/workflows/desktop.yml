@@ -12,6 +12,8 @@ on:
         type: string
 permissions:
   contents: read
+env:
+  RUSTYEGG_NIGHTLY: nightly-2026-12-25
 jobs:
   desktop:
     strategy:
@@ -39,7 +41,20 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: rustup default stable
       - run: cargo test --release --locked
-      - run: cargo build --release --locked
+      - if: runner.os != 'Windows'
+        run: cargo build --release --locked
+      - name: Check native Windows code on the headless runner
+        if: runner.os == 'Windows'
+        run: cargo test --release --locked --no-default-features -- --skip keyboard_resize_expose_and_close
+      - name: Build the native Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUSTYEGG_NIGHTLY --profile minimal --component rust-src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/build_minimal.py --native-windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/minimal-native/x86_64-pc-windows-msvc/release/rustyegg.exe target/release/rustyegg.exe
       - name: Launch the desktop app
         if: runner.os != 'Windows'
         shell: bash
@@ -58,8 +73,8 @@ jobs:
       - name: Package and verify offline browser game
         if: runner.os == 'Linux' && (github.ref_type == 'tag' || inputs.preview_tag != '')
         run: |
-          rustup target add wasm32-unknown-unknown
-          python3 tools/build-web.py
+          rustup toolchain install "$RUSTYEGG_NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
+          python3 tools/build-web.py --minimal
           cargo test --release --locked --bin rustyegg web_reference -- --ignored
           node tools/test-web.mjs
           cp target/site/RustyEgg-Web.zip target/
