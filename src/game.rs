@@ -10,9 +10,13 @@ fn initial_ram_matches_source() {
 pub type HighScores = [u8; 160];
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(PartialEq))]
+// Keep the frequently accessed frame state within short addressing range.
+#[repr(C)]
 pub struct Game {
     desktop_keyboard: bool,
     cycles: u64,
+    presentation: u64,
     pub step_ms: u16,
     pub sound_offsets: Vec<u16>,
     first_update: bool,
@@ -20,13 +24,15 @@ pub struct Game {
     bonus_remainder: u64,
     movement_audio: bool,
     bonus_audio: bool,
-    pub m: Box<[u8]>,
+    pub m: Box<[u8; 65536]>,
     a: u8,
     x: u8,
     y: u8,
     sp: u8,
     c: bool,
+    #[cfg(test)]
     z: bool,
+    #[cfg(test)]
     n: bool,
     block: u16,
     pub keys: Vec<u8>,
@@ -48,10 +54,14 @@ pub struct Game {
     prompt_wait: u8,
     pub ticks: usize,
 }
+mod native;
+
+#[cfg(test)]
 include!(concat!(env!("OUT_DIR"), "/dispatch.rs"));
 
 // Expand the address increments and block lengths once at startup
 // so that each branch and MOS return needs a single indexed lookup.
+#[cfg(test)]
 fn program_offset(block: u16) -> usize {
     static OFFSETS: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(|| {
         let mut offsets = vec![u16::MAX; LAST_BLOCK + 1];
@@ -89,7 +99,7 @@ fn compact_blocks_match_original() {
     assert_eq!(BLOCKS.len(), 676);
     for flags in 0..8 {
         let mut state = Game::boot();
-        for byte in &mut state.m {
+        for byte in state.m.iter_mut() {
             *byte = next();
         }
         // Keep indirect addresses and stacked return addresses in range.
@@ -139,6 +149,7 @@ impl Game {
         Self {
             desktop_keyboard: false,
             cycles: 0,
+            presentation: 0,
             step_ms: 30,
             sound_offsets: vec![],
             first_update: true,
@@ -146,13 +157,15 @@ impl Game {
             bonus_remainder: 0,
             movement_audio: false,
             bonus_audio: false,
-            m,
+            m: m.try_into().unwrap(),
             a: 1,
             x: 255,
             y: 8,
             sp: 255,
             c: false,
+            #[cfg(test)]
             z: false,
+            #[cfg(test)]
             n: false,
             block: 0x29ab,
             keys: vec![],
@@ -198,19 +211,27 @@ impl Game {
         self.cursor = cursor;
     }
     fn nz(&mut self, v: u8) -> u8 {
-        self.n = v >= 128;
-        self.z = v == 0;
+        // The native branches test values directly. Only the differential
+        // tests need to retain the BBC status bits at return boundaries.
+        #[cfg(test)]
+        {
+            self.n = v >= 128;
+            self.z = v == 0;
+        }
         v
     }
+    #[cfg(test)]
     fn compare(&mut self, a: u8, b: u8) {
         self.c = a >= b;
         self.nz(a.wrapping_sub(b));
     }
+    #[cfg(test)]
     fn add(&mut self, v: u8) {
         let sum = self.a as u16 + v as u16 + self.c as u16;
         self.c = sum > 255;
         self.a = self.nz(sum as u8);
     }
+    #[cfg(test)]
     fn shift(&mut self, v: u8, right: bool, rotate: bool) -> u8 {
         let carry = rotate && self.c;
         self.c = if right { v & 1 != 0 } else { v >= 128 };
@@ -227,6 +248,15 @@ impl Game {
         self.sp = self.sp.wrapping_add(1);
         self.m[256 + self.sp as usize]
     }
+    // Preserve the stack bytes visible in the BBC RAM snapshot. Synchronous
+    // calls return through Rust and never consult the saved address.
+    #[inline(never)]
+    fn invoke(&mut self, address: u16, routine: fn(&mut Self)) {
+        self.call(address);
+        routine(self);
+        self.sp = self.sp.wrapping_add(2);
+    }
+    #[inline(never)]
     fn call(&mut self, v: u16) {
         self.push((v >> 8) as u8);
         self.push(v as u8);
@@ -309,7 +339,78 @@ impl Game {
         }
         self.vdu.clear();
     }
+
+    fn display_byte(&mut self) {
+        if self.vdu.is_empty() && self.ticks > 0 {
+            self.presentation += match self.a {
+                16 => 1180000,
+                32..=127 => 10400,
+                _ => 194,
+            };
+        }
+        self.write(self.a);
+    }
+    fn run_phase<const REFERENCE: bool>(&mut self, phase: u16) -> u16 {
+        #[cfg(test)]
+        if REFERENCE {
+            return advance(self, phase);
+        }
+        native::run(self, phase)
+    }
+
     pub fn step(&mut self) {
+        #[cfg(test)]
+        let mut reference = self.clone();
+        self.step_inner::<false>();
+        #[cfg(test)]
+        {
+            reference.step_inner::<true>();
+            let state = |g: &Game| {
+                (
+                    g.block,
+                    g.a,
+                    g.x,
+                    g.y,
+                    g.sp,
+                    g.c,
+                    g.n,
+                    g.z,
+                    g.cycles,
+                    g.step_ms,
+                    g.ticks,
+                    g.presentation,
+                )
+            };
+            assert_eq!(
+                state(self),
+                state(&reference),
+                "native divergence at tick {}",
+                self.ticks
+            );
+            if let Some(i) = self
+                .m
+                .iter()
+                .zip(reference.m.iter())
+                .position(|(x, y)| x != y)
+            {
+                panic!(
+                    "RAM {i:04x} at tick {} native {} reference {}",
+                    self.ticks, self.m[i], reference.m[i]
+                );
+            }
+            assert_eq!(self.sounds, reference.sounds);
+            assert_eq!(self.sound_offsets, reference.sound_offsets);
+            assert_eq!(self.tone_queue, reference.tone_queue);
+            assert_eq!(self.cursor, reference.cursor);
+            assert_eq!(self.vdu, reference.vdu);
+            assert!(
+                *self == reference,
+                "remaining game state at tick {}",
+                self.ticks
+            );
+        }
+    }
+    fn step_inner<const REFERENCE: bool>(&mut self) {
         // MOS serialises non-flushing notes. Keep simulation independent of audio output.
         let mut elapsed = self.step_ms;
         self.step_ms = 30;
@@ -330,7 +431,7 @@ impl Game {
         let playing = self.block == 0x29dd;
         let bonus = matches!(self.block, 0x2a0a | 0x2a2c);
         let mut wait_ms = 0;
-        let mut presentation = 0u64;
+        self.presentation = 0;
         loop {
             let p = self.block;
             // &2B29 seeds complemented INKEY codes. &0959 commits Jump last.
@@ -437,7 +538,7 @@ impl Game {
                     };
                     let overhead = if after_bonus { 1074 } else { 1045 };
                     let draw =
-                        (presentation + (self.cycles - start) * overhead / 1000 + 1000) / 2000;
+                        (self.presentation + (self.cycles - start) * overhead / 1000 + 1000) / 2000;
                     let ms = duration + draw as u16;
                     self.step_ms = if after_bonus {
                         let base = ms + 9;
@@ -457,14 +558,7 @@ impl Game {
                     return;
                 }
                 0xffee => {
-                    if self.vdu.is_empty() && self.ticks > 0 {
-                        presentation += match self.a {
-                            16 => 1180000,
-                            32..=127 => 10400,
-                            _ => 194,
-                        };
-                    }
-                    self.write(self.a);
+                    self.display_byte();
                     self.resume()
                 }
                 0xfff4 => {
@@ -548,9 +642,9 @@ impl Game {
                 // need no BBC row/column collision check at &09BB.
                 0x9b8 if self.desktop_keyboard && self.y == 0 => {
                     self.m[0x8d] = 0;
-                    advance(self, p)
+                    self.run_phase::<REFERENCE>(p)
                 }
-                _ => advance(self, p),
+                _ => self.run_phase::<REFERENCE>(p),
             };
             if self.block == 0x2a0a {
                 self.step_ms = wait_ms.max(1);
@@ -583,7 +677,7 @@ impl Game {
             }
             let used = self.cycles - start;
             if !playing && used >= 60000 && matches!(p, 0x2c64 | 0x2db7 | 0xfff4) {
-                self.step_ms = ((used + presentation) / 2000).max(30) as u16;
+                self.step_ms = ((used + self.presentation) / 2000).max(30) as u16;
                 return;
             }
             if used > 3000000 || (used > 60000 && p == 0xfff4 && self.keys.contains(&0x54)) {
@@ -1032,4 +1126,53 @@ fn later_rounds_and_wrap() {
     }
     assert_eq!(g.late.unwrap().0, 6);
     assert_eq!(g.m[0x50], 0);
+}
+
+#[test]
+#[ignore = "times simulation only, excluding audio synthesis and presentation"]
+fn compare_route_engines() {
+    use std::time::{Duration, Instant};
+
+    let mut reference = Game::boot();
+    let mut native = Game::boot();
+    let mut elapsed = [Duration::ZERO; 2];
+    let mut steps = 0;
+    let mut compare = |game: &mut Game| {
+        reference.keys.clone_from(&game.keys);
+        let start = Instant::now();
+        reference.step_inner::<true>();
+        elapsed[0] += start.elapsed();
+        let start = Instant::now();
+        game.step_inner::<false>();
+        elapsed[1] += start.elapsed();
+        steps += 1;
+        assert!(*game == reference, "divergence at step {steps}");
+    };
+    for i in 0..500 {
+        native.keys = vec![if i < 20 { 0x51 } else { 0x30 }];
+        compare(&mut native);
+        if native.ticks != 0 {
+            break;
+        }
+    }
+    let route = std::fs::read("tests/fixtures/route.bin").unwrap();
+    for (i, mask) in route.iter().enumerate() {
+        native.keys.clear();
+        for (j, key) in [0x67, 0x66, 0x61, 0x41, 0x62].into_iter().enumerate() {
+            if mask & (1 << j) != 0 {
+                native.keys.push(key);
+            }
+        }
+        for _ in 0..500 {
+            compare(&mut native);
+            if native.ticks == i + 2 {
+                break;
+            }
+        }
+        assert_eq!(native.ticks, i + 2);
+    }
+    println!(
+        "{steps} matching steps, {} ticks, interpreter {:?}, native {:?}",
+        native.ticks, elapsed[0], elapsed[1]
+    );
 }

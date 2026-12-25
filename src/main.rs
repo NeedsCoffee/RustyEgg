@@ -1,4 +1,10 @@
-#![cfg_attr(target_arch = "wasm32", no_main)]
+#![cfg_attr(
+    any(
+        target_arch = "wasm32",
+        all(native_windows, not(test), panic = "abort")
+    ),
+    no_main
+)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod audio;
@@ -147,9 +153,17 @@ fn wait_for_poll(next_poll: &mut Instant) {
     }
 }
 
-#[cfg(native_windows)]
+#[cfg(all(native_windows, any(test, panic = "unwind")))]
 fn main() -> std::process::ExitCode {
     native::run()
+}
+
+// The compact GUI build uses the system CRT entry point. It has no
+// command-line arguments, console streams or Rust-managed worker threads.
+#[cfg(all(native_windows, not(test), panic = "abort"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn main(_: i32, _: *mut *mut u8) -> i32 {
+    i32::from(native::run() != std::process::ExitCode::SUCCESS)
 }
 
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]

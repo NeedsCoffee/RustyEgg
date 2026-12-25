@@ -6,7 +6,6 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
 };
 use windows::Win32::{
     Media::{Audio::*, KernelStreaming::*, Multimedia::*},
@@ -21,7 +20,7 @@ struct Shared {
 }
 pub struct Playback {
     shared: Arc<Shared>,
-    thread: Option<thread::JoinHandle<()>>,
+    thread: OwnedHandle,
 }
 
 fn event() -> Option<OwnedHandle> {
@@ -42,24 +41,25 @@ impl Playback {
             ready: event()?,
             stopped: AtomicBool::new(false),
         });
-        let worker = shared.clone();
-        let thread = thread::Builder::new()
-            .spawn(move || {
-                // WASAPI interfaces are acquired, used and released on this thread.
-                unsafe {
-                    if CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() {
-                        play(&worker);
-                        CoUninitialize();
-                    }
-                    worker.stopped.store(true, Ordering::Release);
-                    SetEvent(worker.ready.as_raw_handle());
-                }
-            })
-            .ok()?;
-        let playback = Self {
-            shared,
-            thread: Some(thread),
+        // Transfer exactly one strong reference to the worker. If creation
+        // fails no callback can run, so the caller must reclaim it.
+        let worker = Arc::into_raw(shared.clone());
+        let thread = unsafe {
+            let handle = CreateThread(
+                null(),
+                0,
+                Some(audio_worker),
+                worker.cast(),
+                0,
+                std::ptr::null_mut(),
+            );
+            if handle.is_null() {
+                drop(Arc::from_raw(worker));
+                return None;
+            }
+            OwnedHandle::from_raw_handle(handle)
         };
+        let playback = Self { shared, thread };
         unsafe {
             WaitForSingleObject(playback.shared.ready.as_raw_handle(), INFINITE);
         }
@@ -74,10 +74,25 @@ impl Playback {
 impl Drop for Playback {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Release);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        unsafe {
+            WaitForSingleObject(self.thread.as_raw_handle(), INFINITE);
         }
     }
+}
+
+unsafe extern "system" fn audio_worker(context: *mut std::ffi::c_void) -> u32 {
+    // The worker owns the reference passed by Playback::start. All WASAPI
+    // interfaces are created and released on this COM apartment.
+    unsafe {
+        let worker = Arc::from_raw(context.cast::<Shared>());
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() {
+            play(&worker);
+            CoUninitialize();
+        }
+        worker.stopped.store(true, Ordering::Release);
+        SetEvent(worker.ready.as_raw_handle());
+    }
+    0
 }
 
 type Render = unsafe fn(*mut u8, usize, usize, &mut Mixer);
