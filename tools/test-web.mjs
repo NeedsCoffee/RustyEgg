@@ -9,6 +9,49 @@ const load = () => createGame(wasm, () => ({
     getItem: key => storage.get(key),
     setItem: (key, data) => storage.set(key, data),
 }), assert.fail);
+// Exercise the entire generated opening before the separate Escape replay.
+async function verifyLoader() {
+    const { game } = await load();
+    const runs = readFileSync("assets/intro.bin");
+    const pcm = readFileSync("assets/intro.pcm");
+    const pixels = new Uint32Array(640 * 512).fill(0xff000000);
+    const expected = Buffer.from(pixels.buffer);
+    let cursor = 0;
+    for (let field = 0; field <= 1192; field++) {
+        game.poll(field * 20);
+        if (cursor < runs.length && runs.readUInt32LE(cursor) === field) {
+            const count = runs.readUInt32LE(cursor + 4);
+            cursor += 8;
+            for (let i = 0; i < count; i++) {
+                const run = runs.readUInt32LE(cursor);
+                const start = run & 0xfffff;
+                const rgb = run >>> 20;
+                const rgba = 0xff000000 | ((rgb & 1) * 255) | ((rgb & 2) * 0x7f80) | ((rgb & 4) * 0x3fc000);
+                pixels.fill(rgba, start, start + runs.readUInt32LE(cursor + 4));
+                cursor += 8;
+            }
+        }
+        const ptr = game.pixels();
+        const actual = Buffer.from(game.memory.buffer, ptr, expected.length);
+        assert(actual.equals(expected), "Loader frame mismatch at field " + field);
+        if (field === 1192) {
+            break;
+        }
+        for (let block = 0; block < 2; block++) {
+            const audio = game.samples();
+            const samples = new Float32Array(game.memory.buffer, audio, 480);
+            for (let i = 0; i < samples.length; i++) {
+                const index = field * 480 + block * 240 + (i >> 1);
+                assert.equal(samples[i], pcm.readInt8(index) / 128, "Loader sample " + index);
+            }
+        }
+        game.poll(field * 20 + 10);
+    }
+    assert.equal(cursor, runs.length);
+    console.log("All 1,193 loader fields and 572,160 source samples match.");
+}
+
+await verifyLoader();
 const {game, keys} = await load();
 let offset = 0;
 

@@ -1,0 +1,180 @@
+// Store pixels in the format consumed by each platform.
+pub const fn color(rgb: u32) -> u32 {
+    let native = ((rgb & 1) << 16 | (rgb & 2) << 7 | (rgb & 4) >> 2) * 255;
+    if cfg!(target_arch = "wasm32") {
+        (native.swap_bytes() >> 8) | 0xff000000
+    } else {
+        native
+    }
+}
+
+const fn decode(byte: usize) -> u32 {
+    let logical = (byte & 1) | ((byte >> 1) & 2) | ((byte >> 2) & 4) | ((byte >> 3) & 8);
+    color(include_bytes!("../assets/palette.bin")[logical] as u32)
+}
+
+#[derive(Default)]
+pub struct Display {
+    pairs: Vec<[u32; 8]>,
+    previous: Vec<u8>,
+    compact: Vec<u32>,
+    dirty_bands: u32,
+}
+
+impl Display {
+    #[cfg(windows)]
+    pub fn desktop() -> Self {
+        Self {
+            compact: vec![0; 320 * 256],
+            ..Self::default()
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn compact_frame(&self, (width, height): (usize, usize)) -> Option<&[u32]> {
+        // GDI rounds some stretches differently (including 480x384).
+        // Limit the smaller source to pixel-verified scales 4 through 12.
+        if !self.previous.is_empty()
+            && !self.compact.is_empty()
+            && (512..=1536).contains(&height)
+            && height.is_multiple_of(128)
+            && width == height / 128 * 160
+        {
+            Some(&self.compact)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn dirty_bands(&self) -> u32 {
+        self.dirty_bands
+    }
+
+    pub fn update(&mut self, screen: &[u8], pixels: &mut [u32]) -> bool {
+        if self.previous == screen {
+            return false;
+        }
+        // Generate the expanded palette once, keeping the 8 KiB table out of the binary.
+        if self.pairs.is_empty() {
+            self.pairs = (0..256)
+                .map(|i| {
+                    let left = decode(i >> 1);
+                    let right = decode(i);
+                    [left, left, left, left, right, right, right, right]
+                })
+                .collect();
+        }
+        self.dirty_bands = 0;
+        let first = self.previous.is_empty();
+        self.previous.resize(screen.len(), 0);
+        // Each eight-byte column holds two logical pixels across eight scanlines.
+        for (band, (source, old)) in screen
+            .as_chunks::<640>()
+            .0
+            .iter()
+            .zip(self.previous.as_chunks_mut::<640>().0)
+            .enumerate()
+        {
+            if !first && source == old {
+                continue;
+            }
+            self.dirty_bands |= 1 << band;
+            for (x, column) in source.as_chunks::<8>().0.iter().enumerate() {
+                let offset = x * 8;
+                if !first && column == &old[offset..offset + 8] {
+                    continue;
+                }
+                for (line, &byte) in column.iter().enumerate() {
+                    if !first && old[offset + line] == byte {
+                        continue;
+                    }
+                    let start = (band * 8 + line) * 1280 + offset;
+                    let pair = &self.pairs[byte as usize];
+                    if !self.compact.is_empty() {
+                        let dest = (band * 8 + line) * 320 + offset / 2;
+                        self.compact[dest..dest + 4]
+                            .copy_from_slice(&[pair[0], pair[0], pair[4], pair[4]]);
+                    }
+                    pixels[start..start + 8].copy_from_slice(pair);
+                    pixels[start + 640..start + 648].copy_from_slice(pair);
+                }
+            }
+            old.copy_from_slice(source);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn render(screen: &[u8], pixels: &mut [u32]) {
+        let palette = include_bytes!("../assets/palette.bin");
+
+        for y in 0..256 {
+            for x in 0..160 {
+                let byte = screen[y / 8 * 640 + x / 2 * 8 + y % 8] >> (1 - x % 2);
+                let logical =
+                    (byte & 1) | ((byte >> 1) & 2) | ((byte >> 2) & 4) | ((byte >> 3) & 8);
+                let rgb = palette[logical as usize] as u32;
+                let color = ((rgb & 1) << 16 | (rgb & 2) << 7 | (rgb & 4) >> 2) * 255;
+                for line in 2 * y..2 * y + 2 {
+                    let start = line * 640 + x * 4;
+                    pixels[start..start + 4].fill(color);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_frames_match_full_decode() {
+        let mut display = Display::default();
+        let mut pixels = vec![u32::MAX; 640 * 512];
+        let mut expected = pixels.clone();
+        let mut screen = vec![0; 20480];
+        for frame in 0..5 {
+            match frame {
+                0 => (),
+                1 => {
+                    for (i, b) in screen.iter_mut().enumerate() {
+                        *b = i as u8;
+                    }
+                }
+                2 => {
+                    for i in [0, 7, 8, 639, 640, 20479] {
+                        screen[i] ^= 255;
+                    }
+                }
+                3 => screen.fill(0),
+                _ => screen[20479] = 6,
+            }
+            assert!(display.update(&screen, &mut pixels));
+            render(&screen, &mut expected);
+            assert!(pixels == expected, "frame {frame}");
+            assert!(!display.update(&screen, &mut pixels));
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn compact_source_requires_matching_gdi_scaling() {
+    let mut display = Display::desktop();
+    assert!(display.compact_frame((800, 640)).is_none());
+    display.update(&[0; 20480], &mut vec![0; 640 * 512]);
+    for size in [
+        (160, 128),
+        (480, 384),
+        (501, 401),
+        (625, 500),
+        (800, 641),
+        (801, 640),
+    ] {
+        assert!(display.compact_frame(size).is_none(), "{size:?}");
+    }
+    for scale in 4..=12 {
+        assert!(display.compact_frame((160 * scale, 128 * scale)).is_some());
+    }
+}

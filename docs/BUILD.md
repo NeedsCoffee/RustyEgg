@@ -23,6 +23,18 @@ unless CARGO_TARGET_DIR is set. The packaging scripts expect the default.
 The original SSD, ROMs, Node.js, Python and jsbeeb are unnecessary for
 building or playing. Only the optional launch check uses Python 3.
 
+## Standalone builds
+
+Rust draws the opening and synthesises its sound. Cargo calculates the logo
+vertices and emits initialisers for populated BBC memory ranges. The executable
+needs no separate files. Only tests read `assets/intro.bin` and `assets/intro.pcm`.
+
+Use `cargo build --profile compact --locked` for the smallest executable.
+It goes in `target/compact/`. The regular release profile prioritises runtime
+speed and is used for the published desktop downloads. Both profiles use
+the same game logic and asset data. Run `cargo test --profile compact --locked`
+to check the size-optimised build.
+
 ## Windows x64
 
 Install Visual Studio Build Tools with **Desktop development with C++**,
@@ -105,7 +117,8 @@ cargo clippy --locked --release --all-targets -- -D warnings
 ```
 
 The second test command prints timing and audio statistics. The tests use
-the recorded data in tests/fixtures and need no window or audio device.
+the recorded data in `tests/fixtures/` and the opening captures in `assets/`.
+They need no window or audio device.
 See [BBC fidelity](FIDELITY.md) for the comparisons and their limits.
 For manual testing, check the opening, Escape skip, Space, S and player
 selection. Resize the window, try movement and jumping, then check that

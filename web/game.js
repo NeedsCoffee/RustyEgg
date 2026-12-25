@@ -102,7 +102,9 @@ function run(game) {
     }
     function frame() {
         if (running) {
-            draw(game);
+            if (game.frame_changed()) {
+                draw(game);
+            }
             animation = requestAnimationFrame(frame);
         }
     }

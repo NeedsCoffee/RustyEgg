@@ -28,7 +28,7 @@ struct Browser {
     pressed: [bool; KEYS],
     mixer: Mixer,
     samples: [f32; FRAMES],
-    rgba: Vec<u32>,
+    dirty: bool,
 }
 thread_local! {
     static APP: RefCell<Browser> = RefCell::new(Browser::new());
@@ -49,7 +49,7 @@ impl Browser {
             pressed: [false; KEYS],
             mixer: Mixer::new(48000),
             samples: [0.; FRAMES],
-            rgba: vec![0; 640 * 512],
+            dirty: true,
         }
     }
 }
@@ -81,7 +81,7 @@ pub fn clear_keys() {
 #[unsafe(no_mangle)]
 pub fn poll(ms: u32) {
     APP.with_borrow_mut(|app| {
-        app.session.poll(
+        app.dirty |= app.session.poll(
             ms.into(),
             |k| app.down[k as usize],
             |k| app.pressed[k as usize],
@@ -115,11 +115,14 @@ pub fn action(index: usize) -> usize {
 #[unsafe(no_mangle)]
 pub fn pixels() -> *const u32 {
     APP.with_borrow_mut(|app| {
-        for (dst, &rgb) in app.rgba.iter_mut().zip(&app.session.pixels) {
-            *dst = (rgb.swap_bytes() >> 8) | 0xff000000;
-        }
-        app.rgba.as_ptr()
+        app.dirty = false;
+        app.session.pixels.as_ptr()
     })
+}
+
+#[unsafe(no_mangle)]
+pub fn frame_changed() -> bool {
+    APP.with_borrow(|app| app.dirty)
 }
 
 #[unsafe(no_mangle)]

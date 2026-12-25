@@ -3,6 +3,16 @@ name = "rustyegg"
 version = "1.0.0"
 edition = "2024"
 
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.compact]
+inherits = "release"
+opt-level = "z"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cpal = "0.15"
 minifb = "0.28"

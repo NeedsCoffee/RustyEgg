@@ -1,3 +1,12 @@
+include!(concat!(env!("OUT_DIR"), "/memory.rs"));
+
+#[test]
+fn initial_ram_matches_source() {
+    let mut ram = [0; 0x3000];
+    initialise(&mut ram);
+    assert!(ram == *include_bytes!("../assets/data.bin"));
+}
+
 pub type HighScores = [u8; 160];
 
 #[derive(Clone)]
@@ -39,7 +48,74 @@ pub struct Game {
     prompt_wait: u8,
     pub ticks: usize,
 }
-include!("logic.rs");
+include!(concat!(env!("OUT_DIR"), "/dispatch.rs"));
+
+// Keep only the sparse address pairs in the executable. Expand them once
+// so that each branch and MOS return needs a single indexed lookup.
+fn program_offset(block: u16) -> usize {
+    static OFFSETS: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(|| {
+        let mut offsets = vec![u16::MAX; usize::from(BLOCKS.last().unwrap().0) + 1];
+        for &(address, offset) in BLOCKS {
+            offsets[usize::from(address)] = offset;
+        }
+        offsets
+    });
+    let offset = OFFSETS[usize::from(block)];
+    assert_ne!(offset, u16::MAX, "unknown continuation {block:04x}");
+    usize::from(offset)
+}
+
+#[cfg(test)]
+mod original {
+    use super::Game;
+    include!("logic.rs");
+    pub(super) fn run(game: &mut Game, block: u16) -> u16 {
+        advance(game, block)
+    }
+}
+
+#[test]
+fn compact_blocks_match_original() {
+    let mut seed = 0x2943u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 24) as u8
+    };
+    assert_eq!(BLOCKS.len(), 676);
+    for flags in 0..8 {
+        let mut state = Game::boot();
+        for byte in &mut state.m {
+            *byte = next();
+        }
+        // Keep indirect addresses and stacked return addresses in range.
+        for byte in &mut state.m[..0x300] {
+            *byte = (*byte).min(254);
+        }
+        state.c = flags & 1 != 0;
+        state.z = flags & 2 != 0;
+        state.n = flags & 4 != 0;
+        for &(block, _) in BLOCKS {
+            state.a = next();
+            state.x = next();
+            state.y = next();
+            state.sp = next();
+            let mut expected = state.clone();
+            let mut actual = state.clone();
+            let want = original::run(&mut expected, block);
+            let got = advance(&mut actual, block);
+            let registers = |g: &Game| (g.a, g.x, g.y, g.sp, g.c, g.z, g.n, g.cycles);
+            assert_eq!(
+                (got, registers(&actual)),
+                (want, registers(&expected)),
+                "block {block:04x}, flags {flags}"
+            );
+            assert!(
+                actual.m == expected.m,
+                "RAM after block {block:04x}, flags {flags}"
+            );
+        }
+    }
+}
 
 impl Game {
     pub fn desktop() -> Self {
@@ -50,7 +126,7 @@ impl Game {
     }
     pub fn boot() -> Self {
         let mut m = vec![0; 65536].into_boxed_slice();
-        m[..0x3000].copy_from_slice(include_bytes!("../assets/data.bin"));
+        initialise(&mut m);
         m[0x4b] = 8;
         // BASIC leaves these bytes at &29AB. A hen-free round skips their initialisation.
         m[0x400..0x402].copy_from_slice(&[10, 9]);

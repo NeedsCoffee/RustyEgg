@@ -26,6 +26,22 @@ against the same disk image running in the jsbeeb BBC Micro emulator.
 
 With Rust and the platform prerequisites installed, run `cargo run --release --locked`.
 
+## What's new in 1.1.0
+
+RustyEgg now draws the BBC BASIC opening and synthesises its sound as it
+runs. The original recordings stay in the test suite so we can check every
+field and sample without shipping them in the game.
+
+The renderer tracks which parts of the BBC screen changed. Windows can
+repaint just those strips at supported window sizes, and the browser skips
+unchanged frames. The sound chip also does less work between tone changes.
+Input polling stays at 100 Hz.
+
+The same translated gameplay routines now compile to compact instructions.
+See [how much smaller the builds are and how we checked gameplay, pixels
+and sound](docs/FIDELITY.md#version-110-comparisons).
+Controls and saved scores work as before.
+
 ## Playing
 
 The opening lasts about 24 seconds. Press Escape to skip it and silence the intro audio. Press Space at the instructions,

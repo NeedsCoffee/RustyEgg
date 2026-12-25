@@ -135,7 +135,7 @@ impl Synth {
             }
         }
     }
-    fn next(&mut self) -> f32 {
+    fn apply_events(&mut self) {
         if self.clock.is_multiple_of(5000) {
             self.service();
         }
@@ -145,8 +145,6 @@ impl Synth {
             self.emitted.push(write);
             self.chip.write(write.1);
         }
-        self.clock += 1;
-        self.chip.sample()
     }
 }
 pub enum Command {
@@ -165,6 +163,7 @@ fn service_time(ms: u64) -> u64 {
 struct Output {
     synth: Synth,
     queue: VecDeque<(u64, [u8; 8])>,
+    next_event: u64,
     phase: u32,
     rate: u32,
 }
@@ -173,25 +172,44 @@ impl Output {
         Self {
             synth: Synth::new(),
             queue: VecDeque::new(),
+            next_event: 0,
             phase: 0,
             rate,
         }
     }
     fn schedule(&mut self, time: u64, note: [u8; 8]) {
-        self.queue.push_back((service_time(time), note));
+        let due = service_time(time);
+        self.next_event = self.next_event.min(due);
+        self.queue.push_back((due, note));
+    }
+    fn process_events(&mut self) {
+        let clock = self.synth.clock;
+        while self.queue.front().is_some_and(|v| v.0 <= clock) {
+            self.synth.enqueue(self.queue.pop_front().unwrap().1);
+        }
+        self.synth.apply_events();
+        // Note deadlines always fall on service boundaries. Only pending
+        // chip writes can interrupt the interval before the next service.
+        self.next_event = clock + SERVICE - clock % SERVICE;
+        if let Some(&(write, _)) = self.synth.pending.front() {
+            self.next_event = self.next_event.min(write);
+        }
     }
     fn sample(&mut self) -> f32 {
         let mut sum = 0.;
-        let mut count = 0;
-        while self.phase < 500000 {
-            while self.queue.front().is_some_and(|v| v.0 <= self.synth.clock) {
-                self.synth.enqueue(self.queue.pop_front().unwrap().1);
+        let count = (500000 - self.phase).div_ceil(self.rate);
+        self.phase = self.phase + count * self.rate - 500000;
+        let end = self.synth.clock + u64::from(count);
+        while self.synth.clock < end {
+            if self.synth.clock >= self.next_event {
+                self.process_events();
             }
-            sum += self.synth.next();
-            count += 1;
-            self.phase += self.rate;
+            let stop = end.min(self.next_event);
+            self.synth
+                .chip
+                .accumulate((stop - self.synth.clock) as u32, &mut sum);
+            self.synth.clock = stop;
         }
-        self.phase -= 500000;
         sum / count as f32
     }
 }
@@ -200,7 +218,7 @@ pub struct Mixer {
     output: Output,
     running: bool,
     preroll: usize,
-    pcm: &'static [u8],
+    loader: crate::loader_audio::LoaderAudio,
     position: u64,
 }
 
@@ -210,13 +228,13 @@ impl Mixer {
             output: Output::new(rate),
             running: false,
             preroll: 0,
-            pcm: include_bytes!("../assets/intro.pcm"),
+            loader: crate::loader_audio::LoaderAudio::new(),
             position: 0,
         }
     }
     pub fn command(&mut self, command: Command, frames: usize) {
         match command {
-            Command::SkipIntro => self.pcm = &[],
+            Command::SkipIntro => self.position = u64::MAX,
             Command::Begin => {
                 self.running = true;
                 self.preroll = frames + self.output.rate as usize / 100;
@@ -226,9 +244,9 @@ impl Mixer {
     }
     pub fn sample(&mut self) -> f32 {
         let index = (self.position / self.output.rate as u64) as usize;
-        if index < self.pcm.len() && index < 1192 * 480 {
+        if self.position != u64::MAX && index < 1192 * 480 {
             self.position += 24000;
-            return self.pcm[index] as i8 as f32 / 128.0;
+            return self.loader.sample_at(index) as f32 / 128.0;
         }
         if !self.running || self.preroll != 0 {
             self.preroll = self.preroll.saturating_sub(1);
@@ -520,4 +538,14 @@ fn check_native(alternate: bool) {
         (squared / power).sqrt()
     );
     assert!(worst <= 150);
+}
+
+#[test]
+fn generated_intro_preserves_every_playable_sample() {
+    let source = include_bytes!("../assets/intro.pcm");
+    let mut mixer = Mixer::new(24000);
+    for (i, &byte) in source[..1192 * 480].iter().enumerate() {
+        assert_eq!(mixer.sample(), byte as i8 as f32 / 128., "intro sample {i}");
+    }
+    assert_eq!(mixer.sample(), 0.);
 }

@@ -14,7 +14,7 @@ targets this particular release. A hardware BBC Micro was not measured.
    carry, stack behaviour, original movement order and collision priorities.
 4. Recreated MODE 2 addressing, XOR drawing, text and palette handling.
    Compared the complete visible area against settled emulator frames.
-5. Replayed the BASIC opening using changed pixel runs and recorded audio.
+5. Ported the BASIC opening to Rust and compared each field and sample.
    Separate crops keep boot text, the A&F artwork and instructions visible.
 6. Implemented the MOS sound queue, envelopes, pitch conversion and sound
    chip counters. Compared register writes and waveforms independently.
@@ -22,6 +22,39 @@ targets this particular release. A hardware BBC Micro was not measured.
    compared elapsed time during gameplay, death, bonus counting and redraw.
 8. Replayed inputs through all eight layouts. Tested difficulty changes,
    multiplayer rotation, name entry, held keys and level counter wrap.
+
+## Version 1.1.0 comparisons
+
+These are local, uncompressed build sizes in bytes. The middle column
+isolates the effect of replacing the gameplay dispatcher after the
+opening, display and sound changes. Toolchain and platform differences
+can affect the exact sizes in published packages.
+
+| Build | Before overhaul | Before dispatcher change | 1.1.0 |
+| --- | ---: | ---: | ---: |
+| Windows x64 release | 1,589,248 | 530,944 | 381,952 |
+| Windows x64 compact | — | 435,200 | 309,248 |
+| WebAssembly module | 1,185,644 | 296,186 | 140,291 |
+
+The [renderer](../src/display.rs) caches packed BBC screen bytes and
+expands only changed pixels. On Windows, [partial repaints](../src/repaint.rs)
+group changes into strips eight source rows high. Resizing, unsupported
+scales and large updates use a full repaint. The browser writes RGBA
+directly and skips unchanged frames. The sound chip updates tone dividers
+at transitions and register writes while preserving the 500 kHz filter
+and sample accumulation order.
+
+During development we compared the old and new dispatchers after each of
+11,862 game steps on the recorded route through level 9's start. Game state
+matched throughout. A 60-second WebAssembly comparison also matched every
+pixel and redraw decision at 6,000 polls and all 2,880,000 audio samples.
+These checks cover the replayed inputs. The block tests below run on every
+test build.
+
+The smaller dispatcher trades speed for space. In an isolated optimised
+run, those steps took about 569 ms with the interpreter and 364 ms with
+the previous dispatcher. This measures simulation time alone and excludes
+window presentation and audio playback.
 
 ## Desktop differences
 
@@ -33,7 +66,8 @@ keyboard check remains covered in the reference tests.
 
 ## Evidence in this checkout
 
-`assets/` contains the runtime inputs. `tests/fixtures/` contains the
+`assets/` contains runtime inputs and two test-only opening captures.
+`tests/fixtures/` contains the other
 recorded comparison data, including raw audio so tests can compare every
 sample. `tests/layouts.rs` independently decodes the original layout bytes.
 The original disk, trace tools and intermediate disassemblies are archived
@@ -52,7 +86,7 @@ The DFS catalogue contains !BOOT (sector 2, 48 bytes), CHUCKIE (sector 3,
 load &1100, exec &29AB).
 
 The original extraction used Python and py65 1.2.0.
-The release program embeds data only. The directory and sprite region
+The game embeds selected data from the disk. The directory and sprite region
 start at &1100 and end before &1902. The palette comes from &2B7D
 through &2B8C and the three MOS envelopes from &2FD1 through &2FFA.
 Level data starts at &33C0 on load and &0CC0 after relocation.
@@ -79,14 +113,21 @@ Addresses use BBC hexadecimal notation. For instance, search for `0x29dd=>` in t
   &2EE5 overrides the hen count to zero in round one and five from
   round three. &2F2C places the player at (60,32).
 
-## Native translation
+## Gameplay bytecode
 
-The release uses [generated Rust](../src/logic.rs) and
-[game state and MOS services](../src/game.rs). The generator follows direct
-branches, calls and fallthrough from &29AB in the relocated address space.
-It compiles straight-line blocks into Rust expressions and uses their
-original addresses as continuation labels. There is no opcode fetch or
-decode at runtime. Reachable instruction bytes are cleared in data.bin.
+[The build-time compiler](../bytecode.rs) reads the straight-line Rust
+translation in [logic.rs](../src/logic.rs). Its input is the translator's
+one-instruction-per-line format. Each distinct operation has a one-byte
+opcode followed by its operands. Words are little endian. Cycle charges,
+page-crossing penalties and flag updates stay in the shared operation.
+The interpreter returns to [Game::step](../src/game.rs) at the same
+continuations as the original dispatcher, including implicit fallthroughs.
+
+The build emits a 7,638-byte instruction stream and 676 address/offset
+pairs. A shared lookup table expands those pairs on first use. The original
+dispatcher is compiled directly only in tests, which compare every block
+under all eight combinations of carry, zero and negative flags. Reachable
+6502 instruction bytes remain cleared in data.bin.
 The startup copy is applied during generation. Stack offsets and flags
 are retained for routines that unwind callers or preserve arithmetic flags.
 The hand-written Layout implementation is an independent test of the
@@ -109,8 +150,31 @@ routines.
 | &277C, &28BE | Ten 16-byte records at &0430 with eight score digits and eight name bytes |
 | &2E37 | Restore score and bonus from the player's 64-byte record at &0500 |
 
-The BASIC presentation is replayed from changed pixel runs and 24 kHz
-mono samples captured from jsbeeb. Gameplay uses the extracted MODE 2
+## BASIC opening
+
+The Rust port targets the 3,536-byte CHUCKIE program on the disk above.
+[The field scheduler](../src/intro.rs) selects the last visible change on each
+poll. [MODE 7](../src/loader_text.rs) renders the boot text, separated mosaics
+and instructions using the 6 by 10 character definitions from jsbeeb 3.4.0
+(`teletext_data.js`, packed one byte per row in `assets/teletext.bin`).
+[MODE 5](../src/loader_logo.rs) draws the A&F triangle fans, rings, lettering
+and DATA-line rays. The original graphics units are projected at build time.
+The scheduler includes partial draws and palette changes visible mid-field.
+
+[Loader sound](../src/loader_audio.rs) applies the two BASIC envelopes to
+the MOS pitch table and clocks the same 500 kHz chip as the game. The
+1,426 bytes in `assets/loader-irq.bin` hold timing offsets for the low-byte
+tone writes measured with jsbeeb after autoboot. Each offset is relative to
+the start of its 5,000-sample IRQ plus 1,170 clocks (1,400 for the second
+step of each note). The high byte follows 25 clocks later. The mixer
+averages to 24 kHz and quantises to the original signed 8-bit levels.
+
+The captures `assets/intro.bin` and `assets/intro.pcm` are test inputs only.
+Tests compare all 1,193 displayed fields and the 572,160 samples used before
+the instruction screen waits for Space. The remaining recorded tail was
+never played. Escape jumps to the finished instructions.
+
+Gameplay uses the extracted MODE 2
 palette, 160 by 256 logical pixels and 4 by 2 integer scaling. The MOS
 font comes from the first 768 bytes of jsbeeb's Model B OS ROM and the
 key translation bytes from &F02B. The pitch probe invokes MOS SOUND
@@ -183,7 +247,7 @@ averaging on the reference. These measurements exclude device buffering.
 
 ### Unverified or limited
 
-* The opening replays one post-autoboot recording. Host input latency,
+* Opening timing is calibrated to one jsbeeb autoboot. Host input latency,
   physical audio output, CRT effects and raster timing remain unverified.
   A live scan differed at 12 logical timer pixels during an update.
 * High-score entry has a native regression test. The long replay excludes
@@ -199,7 +263,8 @@ key scan order, game step durations, loader, 640 × 512 renderer and sound
 mixer. The browser copies the image to Canvas and schedules 10 ms blocks
 of 48 kHz mono PCM through Web Audio. Its refresh rate does not set game speed.
 
-The [web replay](../tools/test-web.mjs) checks 24 full RGBA frames and all
+The [web test](../tools/test-web.mjs) checks the complete opening against
+the reference captures. A separate replay checks 24 full RGBA frames and all
 576,000 audio samples against a native run over 12 seconds, including the
 opening, Escape, menus, player selection, movement and jump input. It also
 checks that saved controls are restored. This compares generated output

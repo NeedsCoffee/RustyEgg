@@ -3,10 +3,16 @@
 
 mod audio;
 mod chip;
+mod display;
 mod intro;
 mod keymap;
+mod loader_audio;
+mod loader_logo;
+mod loader_text;
 #[cfg(windows)]
 mod placement;
+#[cfg(windows)]
+mod repaint;
 mod scores;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
@@ -19,25 +25,9 @@ use rustyegg::game::Game;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
-fn render(screen: &[u8], pixels: &mut [u32]) {
-    let palette = include_bytes!("../assets/palette.bin");
-
-    for y in 0..256 {
-        for x in 0..160 {
-            let byte = screen[y / 8 * 640 + x / 2 * 8 + y % 8] >> (1 - x % 2);
-            let logical = (byte & 1) | ((byte >> 1) & 2) | ((byte >> 2) & 4) | ((byte >> 3) & 8);
-            let rgb = palette[logical as usize] as u32;
-            let color = ((rgb & 1) << 16 | (rgb & 2) << 7 | (rgb & 4) >> 2) * 255;
-            for line in 2 * y..2 * y + 2 {
-                let start = line * 640 + x * 4;
-                pixels[start..start + 4].fill(color);
-            }
-        }
-    }
-}
-
 struct Session {
     game: Game,
+    display: display::Display,
     pixels: Vec<u32>,
     intro: intro::Intro,
     loader: bool,
@@ -51,7 +41,8 @@ impl Session {
     fn new(game: Game) -> Self {
         Self {
             game,
-            pixels: vec![0; 640 * 512],
+            display: display::Display::default(),
+            pixels: vec![display::color(0); 640 * 512],
             intro: intro::Intro::new(),
             loader: true,
             name: String::new(),
@@ -60,10 +51,16 @@ impl Session {
             commands: vec![],
         }
     }
-    fn poll(&mut self, now: u64, down: impl Fn(Key) -> bool, pressed: impl Fn(Key) -> bool) {
+    fn poll(
+        &mut self,
+        now: u64,
+        down: impl Fn(Key) -> bool,
+        pressed: impl Fn(Key) -> bool,
+    ) -> bool {
         use Key::*;
         let Self {
             game,
+            display,
             pixels,
             intro,
             loader,
@@ -73,14 +70,17 @@ impl Session {
             commands,
         } = self;
         if *loader {
+            let skip = pressed(Escape);
+            let changed = intro.pending(if skip { usize::MAX } else { now as usize / 20 });
             let field = now as usize / 20;
-            if pressed(Escape) {
+            if skip {
                 commands.push(audio::Command::SkipIntro);
                 intro.skip(pixels);
             } else if intro.display(field, pixels) && down(Space) {
                 *loader = false;
             }
             *next = now;
+            changed
         } else {
             game.keys.clear();
             for &(k, code) in keymap::KEYS {
@@ -125,7 +125,7 @@ impl Session {
                 }
                 *next += u64::from(game.step_ms);
             }
-            render(&game.m[0x3000..0x8000], pixels);
+            display.update(&game.m[0x3000..0x8000], pixels)
         }
     }
 }
@@ -172,10 +172,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| eprintln!("Audio unavailable {e}"))
         .ok();
     let mut session = Session::new(game);
+    #[cfg(windows)]
+    {
+        session.display = display::Display::desktop();
+    }
     let started = Instant::now();
     let mut next_poll = started;
+    let mut presented = None;
     while window.is_open() {
-        session.poll(
+        let changed = session.poll(
             started.elapsed().as_millis() as u64,
             |key| window.is_key_down(key),
             |key| window.is_key_pressed(key, KeyRepeat::No),
@@ -203,6 +208,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         wait_for_poll(&mut next_poll);
+        let size = window.get_size();
+        // Win32 retains the last buffer. Re-select the source on resize
+        // even if the game itself has not changed.
+        if cfg!(windows) && !changed && presented == Some(size) {
+            window.update();
+            continue;
+        }
+        #[cfg(windows)]
+        if presented == Some(size)
+            && let Some(frame) = session.display.compact_frame(size)
+            && repaint::bands(&window, frame, size.0, session.display.dirty_bands())
+        {
+            window.update();
+            continue;
+        }
+        presented = Some(size);
+        #[cfg(windows)]
+        if let Some(frame) = session.display.compact_frame(size) {
+            window.update_with_buffer(frame, 320, 256)?;
+            continue;
+        }
         window.update_with_buffer(&session.pixels, 640, 512)?;
     }
     Ok(())
@@ -212,7 +238,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn display_pixels() {
     let raw = std::fs::read("tests/fixtures/game.bin").unwrap();
     let mut pixels = vec![0; 640 * 512];
-    render(&raw[raw.len() - 20480..], &mut pixels);
+    display::Display::default().update(&raw[raw.len() - 20480..], &mut pixels);
     let reference = std::fs::read("tests/fixtures/static.rgba").unwrap();
     for (i, &actual) in pixels.iter().enumerate() {
         let start = ((64 + i / 640) * 1024 + 200 + i % 640) * 4;
@@ -234,7 +260,7 @@ fn mode_two_preserves_every_edge_pixel() {
         }
     }
     let mut pixels = vec![u32::MAX; 640 * 512];
-    render(&screen, &mut pixels);
+    display::Display::default().update(&screen, &mut pixels);
     for (i, pixel) in pixels.into_iter().enumerate() {
         let (x, y) = (i % 640, i / 640);
         let expected = if (8..632).contains(&x) && (2..510).contains(&y) {
@@ -256,15 +282,7 @@ fn web_reference() {
     let mut session = Session::new(Game::desktop());
     let mut mixer = audio::Mixer::new(48000);
     for tick in 0..1200 {
-        let held = |key| match key {
-            Key::Escape => tick == 80,
-            Key::Space => (90..100).contains(&tick) || (710..740).contains(&tick),
-            Key::S => (130..260).contains(&tick),
-            Key::Key1 => (280..430).contains(&tick),
-            Key::Period => (610..840).contains(&tick),
-            _ => false,
-        };
-        session.poll(tick * 10, held, |key| key == Key::Escape && tick == 80);
+        replay_poll(&mut session, tick);
         for command in session.commands.drain(..) {
             mixer.command(command, 480);
         }
@@ -280,4 +298,90 @@ fn web_reference() {
     }
     reference.flush().unwrap();
     assert!(session.game.ticks > 100, "Replay must reach gameplay");
+}
+
+#[test]
+#[ignore = "release-mode session benchmark without audio mixing or presentation"]
+fn benchmark_session() {
+    for _ in 0..5 {
+        let mut session = Session::new(Game::desktop());
+        let start = Instant::now();
+        for tick in 0..1200 {
+            replay_poll(&mut session, tick);
+
+            std::hint::black_box(&session.pixels);
+        }
+        println!("{:?}", start.elapsed());
+    }
+}
+
+#[cfg(test)]
+fn replay_poll(session: &mut Session, tick: u64) -> bool {
+    let held = |key| match key {
+        Key::Escape => tick == 80,
+        Key::Space => (90..100).contains(&tick) || (710..740).contains(&tick),
+        Key::S => (130..260).contains(&tick),
+        Key::Key1 => (280..430).contains(&tick),
+        Key::Period => (610..840).contains(&tick),
+        _ => false,
+    };
+    session.poll(tick * 10, held, |key| key == Key::Escape && tick == 80)
+}
+
+#[test]
+fn replay_preserves_every_presented_frame() {
+    let mut session = Session::new(Game::desktop());
+    #[cfg(windows)]
+    {
+        session.display = display::Display::desktop();
+    }
+    let mut presented = session.pixels.clone();
+    let mut expected = presented.clone();
+    #[cfg(windows)]
+    let mut repainted = vec![u32::MAX; 320 * 256];
+    for tick in 0..1200 {
+        let loader = session.loader;
+        let changed = replay_poll(&mut session, tick);
+        if changed {
+            presented.copy_from_slice(&session.pixels);
+        }
+        if loader {
+            expected.copy_from_slice(&session.pixels);
+        } else {
+            display::tests::render(&session.game.m[0x3000..0x8000], &mut expected);
+        }
+        assert!(presented == expected, "display mismatch at poll {tick}");
+        #[cfg(windows)]
+        if !loader {
+            let compact = session.display.compact_frame((800, 640)).unwrap();
+            if changed {
+                for (band, (dst, src)) in repainted
+                    .as_chunks_mut::<{ 320 * 8 }>()
+                    .0
+                    .iter_mut()
+                    .zip(compact.as_chunks::<{ 320 * 8 }>().0)
+                    .enumerate()
+                {
+                    if session.display.dirty_bands() & (1 << band) != 0 {
+                        dst.copy_from_slice(src);
+                    }
+                }
+            }
+            for (row, source) in expected
+                .as_chunks::<1280>()
+                .0
+                .iter()
+                .zip(repainted.as_chunks::<320>().0)
+            {
+                for (x, &pixel) in source.iter().enumerate() {
+                    assert_eq!(row[2 * x..2 * x + 2], [pixel; 2], "top row at poll {tick}");
+                    assert_eq!(
+                        row[640 + 2 * x..642 + 2 * x],
+                        [pixel; 2],
+                        "bottom row at poll {tick}"
+                    );
+                }
+            }
+        }
+    }
 }

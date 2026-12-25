@@ -3,6 +3,8 @@ pub struct Chip {
     pub periods: [u16; 4],
     pub attenuation: [u8; 4],
     counters: [u16; 4],
+    elapsed: u16,
+    until_edge: u16,
     high: [bool; 4],
     feedback: u16,
     latch: usize,
@@ -22,6 +24,8 @@ impl Chip {
             periods: [0; 4],
             attenuation: [15; 4],
             counters: [0; 4],
+            elapsed: 0,
+            until_edge: 0,
             high: [false; 4],
             feedback: 16384,
             latch: 0,
@@ -31,6 +35,7 @@ impl Chip {
         }
     }
     pub fn write(&mut self, value: u8) {
+        self.until_edge = 0;
         if value & 128 != 0 {
             self.latch = ((value >> 4) & 7) as usize;
         }
@@ -46,9 +51,12 @@ impl Chip {
             self.periods[i] = (self.periods[i] & 15) | (u16::from(value & 63) << 4);
         }
     }
-    pub fn sample(&mut self) -> f32 {
+    // Between divider edges the mix is constant. Settle elapsed time on
+    // the next edge or register write, before advancing the current sample.
+    fn advance_dividers(&mut self) -> f64 {
         let mut mix = 0f32;
         for i in 0..4 {
+            self.counters[i] -= self.elapsed;
             if self.counters[i] == 0 {
                 let period = if i != 3 {
                     self.periods[i]
@@ -80,10 +88,49 @@ impl Chip {
                 mix += self.levels[self.attenuation[i] as usize];
             }
         }
+        self.elapsed = 0;
+        self.until_edge = *self.counters.iter().min().unwrap();
+        f64::from(mix)
+    }
+    // Preserve the exact filter and f32 accumulation order, even when
+    // no divider changes during the rest of an output sample.
+    pub fn accumulate(&mut self, mut count: u32, sum: &mut f32) {
+        while count > 0 {
+            if self.until_edge == 0 {
+                let mix = self.advance_dividers();
+                *sum += self.filter(mix - self.previous);
+                self.previous = mix;
+                count -= 1;
+                continue;
+            }
+            let run = count.min(u32::from(self.until_edge)) as u16;
+            self.elapsed += run;
+            self.until_edge -= run;
+            count -= u32::from(run);
+            for _ in 0..run {
+                *sum += self.filter(0.);
+            }
+        }
+    }
+    pub fn sample(&mut self) -> f32 {
+        let mut value = 0.;
+        self.accumulate(1, &mut value);
+        value
+    }
+    fn filter(&mut self, delta: f64) -> f32 {
         // BBC output coupling capacitor, 10 kOhm and 4.7 uF.
-        self.filtered = f64::from(mix) - self.previous + (1. - 1. / 23500.) * self.filtered;
-        self.previous = f64::from(mix);
+        self.filtered = delta + (1. - 1. / 23500.) * self.filtered;
         self.filtered as f32
+    }
+    // Free-running dividers at the first sample of the autoboot buffer.
+    pub fn loader_start() -> Self {
+        let mut chip = Self::new();
+        chip.periods = [239, 1009, 1008, 0];
+        chip.counters = [2055, 2045, 2035, 19];
+        chip.high[3] = true;
+        chip.attenuation[0] = 2;
+        chip.filtered = -0.042301453478017795 / (1.0_f64 - 1.0 / 23500.).powi(298);
+        chip
     }
     // Captured register values and free-running timer phases at the first &29DD.
     pub fn gameplay_start() -> Self {
