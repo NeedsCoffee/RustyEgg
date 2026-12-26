@@ -252,6 +252,8 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site
 On Windows use `python` in place of `python3`. For offline play, skip the
 server command, extract `target/site/RustyEgg-Web.zip` and open
 `RustyEgg.html`. It embeds the game, scripts, styles and images.
+The offline file requires a browser with `DecompressionStream("gzip")`
+to unpack the embedded WebAssembly module. The hosted module stays unchanged.
 Local file storage depends on the browser and may change if you move the file.
 
 To preview the hosted version, visit

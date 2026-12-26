@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createGame } from "../target/site/engine.mjs";
+import { createGame, readGameBytes } from "../target/site/engine.mjs";
 
 const reference = readFileSync("target/web-reference.bin");
-const wasm = readFileSync("target/site/rustyegg.wasm");
+const html = execFileSync(process.platform === "win32" ? "python" : "python3", [
+    "-c", "import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('RustyEgg.html'))",
+    "target/site/RustyEgg-Web.zip",
+], { encoding: "utf8" });
+const offline = html.match(/data:application\/gzip;base64,[A-Za-z0-9+/=]+/);
+assert(offline, "Missing compressed offline game");
+const wasm = Buffer.from(await readGameBytes(await fetch(offline[0])));
+const hosted = await readGameBytes(new Response(readFileSync("target/site/rustyegg.wasm")));
+assert.deepEqual(wasm, Buffer.from(hosted), "Offline and hosted Wasm differ");
 const storage = new Map();
 const load = () => createGame(wasm, () => ({
     getItem: key => storage.get(key),

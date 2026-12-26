@@ -37,5 +37,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+# Signing resets both slices to 16 KiB alignment. Only Intel needs 4 KiB.
+exe="$app/Contents/MacOS/RustyEgg"
+lipo -create "$exe" -segalign x86_64 1000 -segalign arm64 4000 -output "$exe.aligned"
+mv "$exe.aligned" "$exe"
+lipo "$exe" -verify_arch arm64 x86_64
+codesign --verify --strict --all-architectures "$app"
 ditto -c -k --keepParent "$app" target/RustyEgg-macOS.zip

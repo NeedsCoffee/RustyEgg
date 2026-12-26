@@ -17,6 +17,9 @@ def build(target=None, *, native_windows=False):
     # Use an explicit target so panic and diagnostic options only affect
     # shipped code. Cargo's build scripts still need the host runtime.
     flags = "-Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none"
+    # The minimal Linux build aborts immediately and does not unwind on panic.
+    if target == "x86_64-unknown-linux-gnu":
+        flags += " -Cforce-unwind-tables=no"
     subprocess.run([
         "cargo", toolchain, "build", "--release", "--locked",
         *(["--no-default-features"] if native_windows else []),

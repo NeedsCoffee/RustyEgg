@@ -1,6 +1,7 @@
 """Build the exact static site deployed by GitHub Pages."""
 from base64 import b64encode
 import argparse
+import gzip
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,7 +26,10 @@ for path in [release / "rustyegg.wasm",
 # Local file URLs cannot reliably load sibling modules or fetch Wasm.
 # Embed every runtime asset so the extracted HTML works on its own.
 def data_url(filename, mime):
-    encoded = b64encode((site / filename).read_bytes()).decode("ascii")
+    data = (site / filename).read_bytes()
+    if mime == "application/gzip":
+        data = gzip.compress(data, compresslevel=9, mtime=0)
+    encoded = b64encode(data).decode("ascii")
     return f"data:{mime};base64,{encoded}"
 
 
@@ -37,7 +41,7 @@ def embed(source, reference, replacement):
 
 script = (site / "game.js").read_text(encoding="utf-8")
 for name, mime in [("./engine.mjs", "text/javascript"), ("gameplay.png", "image/png"),
-                   ("rustyegg.wasm", "application/wasm")]:
+                   ("rustyegg.wasm", "application/gzip")]:
     script = embed(script, name, data_url(name, mime))
 
 html = (site / "index.html").read_text(encoding="utf-8")

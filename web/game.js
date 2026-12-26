@@ -1,4 +1,4 @@
-import { createGame } from "./engine.mjs";
+import { createGame, readGameBytes } from "./engine.mjs";
 
 const canvas = document.querySelector("canvas");
 const screen = canvas.getContext("2d", { alpha: false });
@@ -215,7 +215,7 @@ try {
     if (!response.ok) {
         throw new Error("Game download failed (" + response.status + ")");
     }
-    connect(await createGame(await response.arrayBuffer(), () => localStorage, warn));
+    connect(await createGame(await readGameBytes(response), () => localStorage, warn));
 } catch (error) {
     play.textContent = "Unavailable";
     warn("Could not load RustyEgg. Reload the page to retry.");

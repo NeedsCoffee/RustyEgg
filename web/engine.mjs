@@ -16,6 +16,15 @@ function keyboardCode(name) {
     })[name] ?? name;
 }
 
+export async function readGameBytes(response) {
+    // Only the offline data URL carries gzip bytes without HTTP decoding.
+    if (response.url.startsWith("data:application/gzip;")) {
+        const bytes = response.body.pipeThrough(new DecompressionStream("gzip"));
+        return new Response(bytes).arrayBuffer();
+    }
+    return response.arrayBuffer();
+}
+
 export async function createGame(bytes, storage, warn) {
     const keys = new Map();
     function view(ptr, length) {
