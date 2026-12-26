@@ -10,6 +10,24 @@ For offline play, extract the browser ZIP and open `RustyEgg.html` in your brows
 For Windows, Linux or macOS, choose your platform under **Assets** on the release page.
 On Windows, extract the ZIP and run `RustyEgg.exe`.
 
+## Linux console support in 1.2.3
+
+**Linux x86-64** has two downloads. Extract the archive for your session.
+
+| Session | Archive suffix | Run |
+| --- | --- | --- |
+| X11 or Wayland desktop | `Linux-x86_64.tar.gz` | `./rustyegg` |
+| Local text console with DRM/KMS | `Linux-console-x86_64.tar.gz` | `./rustyegg-console` |
+
+The new console build runs fullscreen without a desktop. Launch it from an
+active Linux text console such as `/dev/tty2` with access to the DRM card
+and ALSA sound. It centres the game at an integer scale on displays of at
+least 640×512. Press **F12** or **Left Ctrl+C** to quit. Both Linux builds
+share your saved keys and high scores when run under the same account.
+For a graphical terminal, use the desktop build.
+
+## About RustyEgg
+
 | Title screen | Level 1 |
 | --- | --- |
 | [![Chuckie Egg title and high scores](docs/screenshots/title.png)](docs/screenshots/title.png) | [![Hen House Harry jumping between platforms beneath two hens](docs/screenshots/gameplay.png)](docs/screenshots/gameplay.png) |
@@ -21,12 +39,13 @@ original, we carefully compared gameplay, graphics, sound and timing
 against the same disk image running in the jsbeeb BBC Micro emulator.
 
 * [Build, test and package the game](docs/BUILD.md)
+* [Play on a Linux text console with DRM/KMS](docs/BUILD.md#linux-text-console-drmkms)
 * [BBC Model B fidelity, routine map and verification results](docs/FIDELITY.md)
 * [Desktop builds and downloadable artifacts](https://github.com/NeedsCoffee/RustyEgg/actions/workflows/desktop.yml)
 
 With Rust and the platform prerequisites installed, run `cargo run --release --locked`.
 
-## What's new in 1.2.0
+## Native engine in 1.2.0
 
 All 676 blocks of BBC gameplay now run as native Rust routines. Movement,
 collisions, scoring and sound timing still follow the original update order.

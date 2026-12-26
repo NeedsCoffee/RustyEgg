@@ -16,8 +16,15 @@ inherits = "release"
 [features]
 default = ["portable"]
 portable = ["dep:cpal", "dep:minifb"]
+console = ["dep:drm", "dep:libc"]
 
-[target.'cfg(not(any(windows, target_arch = "wasm32")))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = "0.15"
+minifb = { version = "0.28", optional = true }
+drm = { version = "0.15", optional = true }
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(not(any(windows, target_os = "linux", target_arch = "wasm32")))'.dependencies]
 cpal = "0.15"
 minifb = "0.28"
 

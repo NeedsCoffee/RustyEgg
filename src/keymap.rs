@@ -1,5 +1,5 @@
 use Key::*;
-#[cfg(not(any(native_windows, target_arch = "wasm32")))]
+#[cfg(not(any(native_windows, linux_console, target_arch = "wasm32")))]
 pub use minifb::Key;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use rustyegg::game::Game;
@@ -10,10 +10,10 @@ use std::{fs, path::Path};
 // key number and physical Win32 scan code (bit 8 marks extended keys).
 macro_rules! keyboard {
     ($(($key:ident, $code:literal, $scan:literal),)*) => {
-        #[cfg(any(native_windows, target_arch = "wasm32"))]
+        #[cfg(any(native_windows, linux_console, target_arch = "wasm32"))]
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub enum Key { $($key,)* }
-        #[cfg(native_windows)]
+        #[cfg(any(native_windows, linux_console))]
         pub const SCANS: &[usize] = &[$($scan,)*];
         const NAMES: &str = concat!($(stringify!($key), "\0",)*);
         pub const KEYS: &[(Key, u8)] = &[$(($key, $code),)*];

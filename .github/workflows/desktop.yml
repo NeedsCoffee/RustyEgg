@@ -78,12 +78,30 @@ jobs:
           fi
       - if: runner.os == 'Linux'
         run: tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg -C ../../assets rustyegg.svg rustyegg.desktop
+      - name: Test and package Linux DRM/KMS console
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          console=(--no-default-features --features console --target-dir target/console)
+          cargo test --release --locked "${console[@]}"
+          cargo test --release --locked "${console[@]}" --bin rustyegg web_reference -- --ignored
+          mv target/web-reference.bin target/console-reference.bin
+          cargo test --release --locked --bin rustyegg web_reference -- --ignored
+          cmp target/console-reference.bin target/web-reference.bin
+          python3 tools/build_minimal.py --linux-console --target x86_64-unknown-linux-gnu
+          cp target/minimal-console/x86_64-unknown-linux-gnu/release/rustyegg target/rustyegg-console
+          # Hosted runners have no active text VT. Check the headless error path.
+          if target/rustyegg-console </dev/null 2>target/console-error.log; then
+            exit 1
+          fi
+          grep -F 'local Linux text console' target/console-error.log
+          tar -czf target/RustyEgg-linux-console-x86_64.tar.gz -C target rustyegg-console
       - name: Package and verify offline browser game
         if: runner.os == 'Linux' && (github.ref_type == 'tag' || inputs.preview_tag != '')
         run: |
           rustup toolchain install "$RUSTYEGG_NIGHTLY" --profile minimal --component rust-src --target wasm32-unknown-unknown
           python3 tools/build-web.py --minimal
-          cargo test --release --locked --bin rustyegg web_reference -- --ignored
           node tools/test-web.mjs
           cp target/site/RustyEgg-Web.zip target/
       - uses: actions/upload-artifact@v7
@@ -94,6 +112,7 @@ jobs:
             target/release/rustyegg.exe
             target/RustyEgg-macOS.zip
             target/RustyEgg-linux-x86_64.tar.gz
+            target/RustyEgg-linux-console-x86_64.tar.gz
             target/RustyEgg-Web.zip
 
   release:
@@ -128,7 +147,9 @@ jobs:
               echo "No changes since $previous."
             fi
             echo
-            echo "Windows x64, Linux x86-64 and universal macOS builds. The macOS app is ad hoc signed and is not notarised."
+            echo "Windows x64, Linux x86-64 (desktop and console) and universal macOS builds. The macOS app is ad hoc signed and is not notarised."
+            echo
+            echo 'For Linux without a desktop, extract the Linux-console archive and run `./rustyegg-console` from an active text VT with DRM/KMS access. Press F12 to quit.'
             echo
             echo 'For offline browser play, extract the Web ZIP and open `RustyEgg.html`.'
             echo
@@ -148,6 +169,7 @@ jobs:
           exe="RustyEgg.exe"
           windows="dist/RustyEgg-$version-Windows-x86_64.zip"
           linux="dist/RustyEgg-$version-Linux-x86_64.tar.gz"
+          console="dist/RustyEgg-$version-Linux-console-x86_64.tar.gz"
           mac="dist/RustyEgg-$version-macOS-universal.zip"
           web="dist/RustyEgg-$version-Web.zip"
           mv builds/RustyEgg-Web.zip "$web"
@@ -155,6 +177,7 @@ jobs:
           test "$(unzip -Z1 "$web")" = "RustyEgg.html"
           mv builds/release/rustyegg.exe "$exe"
           mv builds/RustyEgg-linux-x86_64.tar.gz "$linux"
+          mv builds/RustyEgg-linux-console-x86_64.tar.gz "$console"
           mv builds/RustyEgg-macOS.zip "$mac"
           file "$exe" | grep 'PE32+.*x86-64'
           zip -q "$windows" "$exe"
@@ -162,6 +185,14 @@ jobs:
           unzip -p "$windows" "$exe" | cmp - "$exe"
           tar -xOf "$linux" rustyegg > linux-elf
           file linux-elf | grep 'ELF 64-bit.*x86-64'
+          test "$(tar -tzf "$console")" = rustyegg-console
+          tar -xzf "$console"
+          test -x rustyegg-console
+          file rustyegg-console | grep 'ELF 64-bit.*x86-64'
+          if cmp -s linux-elf rustyegg-console; then
+            echo "Console and desktop binaries must be distinct" >&2
+            exit 1
+          fi
           unzip -tq "$mac"
           unzip -p "$mac" RustyEgg.app/Contents/Info.plist | grep -F "<key>CFBundleShortVersionString</key><string>$version</string>"
           sha256sum dist/*

@@ -24,6 +24,10 @@ fn logo_vertices() -> Vec<u8> {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(linux_console)");
+    if cfg!(feature = "console") && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-cfg=linux_console");
+    }
     println!("cargo:rustc-check-cfg=cfg(native_windows)");
     if cfg!(not(feature = "portable"))
         && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")

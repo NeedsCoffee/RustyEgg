@@ -9,6 +9,8 @@
 
 mod audio;
 mod chip;
+#[cfg(linux_console)]
+mod console;
 mod display;
 mod intro;
 mod keymap;
@@ -27,7 +29,7 @@ mod storage;
 #[cfg(target_arch = "wasm32")]
 mod web;
 use keymap::Key;
-#[cfg(not(any(native_windows, target_arch = "wasm32")))]
+#[cfg(not(any(native_windows, linux_console, target_arch = "wasm32")))]
 use minifb::{KeyRepeat, Window, WindowOptions};
 use rustyegg::game::Game;
 #[cfg(not(target_arch = "wasm32"))]
@@ -181,6 +183,15 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 fn run() -> Result<(), String> {
+    #[cfg(linux_console)]
+    let mut window = console::Console::open().map_err(|e| e.to_string())?;
+    #[cfg(not(linux_console))]
+    let mut window = open_window()?;
+    run_session(&mut window)
+}
+
+#[cfg(not(any(native_windows, linux_console, target_arch = "wasm32")))]
+fn open_window() -> Result<Window, String> {
     #[cfg(windows)]
     placement::enable_dpi_awareness();
     let options = WindowOptions {
@@ -193,6 +204,14 @@ fn run() -> Result<(), String> {
     placement::center(&mut window);
     // minifb's limiter sleeps after processing keys, making the next scan stale.
     window.set_target_fps(0);
+    Ok(window)
+}
+
+#[cfg(linux_console)]
+use console::Console as Window;
+
+#[cfg(not(any(native_windows, target_arch = "wasm32")))]
+fn run_session(window: &mut Window) -> Result<(), String> {
     let mut game = Game::desktop();
     let score_path = storage::directory()
         .map_err(|e| e.to_string())?
@@ -214,12 +233,18 @@ fn run() -> Result<(), String> {
     }
     let started = Instant::now();
     let mut next_poll = started;
+    #[cfg(not(linux_console))]
     let mut presented = None;
     while window.is_open() {
+        #[cfg(linux_console)]
+        window.read_keys().map_err(|e| e.to_string())?;
         let changed = session.poll(
             started.elapsed().as_millis() as u64,
             |key| window.is_key_down(key),
+            #[cfg(not(linux_console))]
             |key| window.is_key_pressed(key, KeyRepeat::No),
+            #[cfg(linux_console)]
+            |key| window.is_key_pressed(key),
         );
         for command in session.commands.drain(..) {
             if let Some((_, sender)) = &audio {
@@ -244,37 +269,44 @@ fn run() -> Result<(), String> {
             }
         }
         wait_for_poll(&mut next_poll);
-        let size = window.get_size();
-        // Win32 retains the last buffer. Re-select the source on resize
-        // even if the game itself has not changed.
-        if cfg!(windows) && !changed && presented == Some(size) {
-            window.update();
-            continue;
-        }
-        #[cfg(windows)]
-        if presented == Some(size)
-            && let Some(frame) = session.display.compact_frame(size)
-            && repaint::bands(
-                window.get_window_handle(),
-                frame,
-                size.0,
-                session.display.dirty_bands(),
-            )
-        {
-            window.update();
-            continue;
-        }
-        presented = Some(size);
-        #[cfg(windows)]
-        if let Some(frame) = session.display.compact_frame(size) {
-            window
-                .update_with_buffer(frame, 320, 256)
-                .map_err(|e| e.to_string())?;
-            continue;
-        }
+        #[cfg(linux_console)]
         window
-            .update_with_buffer(&session.pixels, 640, 512)
+            .present(&session.pixels, changed)
             .map_err(|e| e.to_string())?;
+        #[cfg(not(linux_console))]
+        {
+            let size = window.get_size();
+            // Win32 retains the last buffer. Re-select the source on resize
+            // even if the game itself has not changed.
+            if cfg!(windows) && !changed && presented == Some(size) {
+                window.update();
+                continue;
+            }
+            #[cfg(windows)]
+            if presented == Some(size)
+                && let Some(frame) = session.display.compact_frame(size)
+                && repaint::bands(
+                    window.get_window_handle(),
+                    frame,
+                    size.0,
+                    session.display.dirty_bands(),
+                )
+            {
+                window.update();
+                continue;
+            }
+            presented = Some(size);
+            #[cfg(windows)]
+            if let Some(frame) = session.display.compact_frame(size) {
+                window
+                    .update_with_buffer(frame, 320, 256)
+                    .map_err(|e| e.to_string())?;
+                continue;
+            }
+            window
+                .update_with_buffer(&session.pixels, 640, 512)
+                .map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }

@@ -132,6 +132,39 @@ on x86-64. Extract with `tar -xzf RustyEgg-linux-x86_64.tar.gz` and run
 `./rustyegg`. Build locally if your system has an older glibc than the
 runner. The executable dynamically links the system ALSA library.
 
+### Linux text console (DRM/KMS)
+
+The separate `RustyEgg-<version>-Linux-console-x86_64.tar.gz` release
+contains `rustyegg-console`. Extract it and run `./rustyegg-console`.
+
+To play without a desktop, build the console backend in a separate output
+directory. On Ubuntu or Debian, install Rust as above and run
+
+```sh
+sudo apt-get install build-essential pkg-config libasound2-dev
+cargo test --locked --release --no-default-features --features console --target-dir target/console
+cargo build --locked --release --no-default-features --features console --target-dir target/console
+./target/console/release/rustyegg
+```
+
+For the release-sized executable, use the nightly setup above and run
+`python3 tools/build_minimal.py --linux-console`. The output is
+`target/minimal-console/x86_64-unknown-linux-gnu/release/rustyegg`
+on Linux x86-64. The workflow renames it to `rustyegg-console` for packaging.
+
+Launch from a local, active text VT such as `/dev/tty2`. Your session needs
+access to the DRM card, control of its display and a working ALSA output.
+The game uses the first active KMS output of at least 640×512 with support
+for XRGB8888 dumb buffers and page flips. It keeps the display mode and
+centres the largest integer multiple of the original image with black borders.
+An SSH session or a graphical terminal such as Windows Terminal cannot
+provide the VT keyboard or a physical scanout. A VM with an emulated KMS
+graphics adapter and keyboard can run it on the guest console.
+
+Press **F12** or **Left Ctrl+C** to quit and restore the text console.
+**Escape** retains its in-game behaviour. Key bindings and high scores
+share the Linux desktop build's storage directory.
+
 ### Optional Linux menu shortcut
 
 From the extracted Linux release, install the game and its launcher for
@@ -191,10 +224,13 @@ builds a release. Windows packages the native executable. The browser
 release and Pages use the same minimal WebAssembly build. Linux and macOS launch the native executable for 27
 seconds to catch startup exits. This does not verify interactive input,
 physical sound or the contents of the window. macOS also builds both
-architectures and checks the bundle signature.
+architectures and checks the bundle signature. The Linux job also tests
+the console backend, compares its replay frames and audio with the desktop
+build and checks the error returned without a text VT. Actual scanout and
+keyboard input need a local Linux console or a VM with KMS support.
 
 Open **Actions → Desktop builds**, select a run and download the artifact
-for your OS. Unzip the outer Actions archive first. Linux contains a tarball,
+for your OS. Unzip the outer Actions archive first. Linux contains separate desktop and console tarballs,
 macOS contains a zipped app and Windows contains the executable. Artifacts
 are temporary workflow outputs and can be rebuilt from the same commit.
 
@@ -216,7 +252,7 @@ commit is required. Local source builds use Cargo.toml. Use a fresh tag
 for each release. Pre-release suffixes and leading zeros are unsupported.
 
 Once all three platform jobs succeed, the release job checks the binaries
-and publishes a GitHub release with generated notes and four attachments.
+and publishes a GitHub release with generated notes and five attachments.
 The **What's new** section lists each non-merge commit subject since the
 latest published stable GitHub release, oldest first. Write subjects for
 readers of the release notes. The previous release must be an ancestor
@@ -228,10 +264,11 @@ pull requests and manual runs never publish.
 To rehearse, select **Actions → Desktop builds → Run workflow**, choose
 main and enter a sample tag such as `v1.2.3` in the optional preview field.
 Read the notes in the run summary or download **Release-preview** for
-`release-notes.md` and the four downloads under `dist/`.
+`release-notes.md` and the five downloads under `dist/`.
 The Web ZIP contains a single offline copy of `RustyEgg.html`.
 The versioned Windows ZIP contains only `RustyEgg.exe` at its root.
-The versioned Linux and macOS archives
+The Linux console archive contains only `rustyegg-console`.
+The versioned Linux desktop and macOS archives
 contain `rustyegg` and `RustyEgg.app` respectively, so shortcuts and
 application exclusions can keep using the same names across releases.
 No tag or release is created. If a real tagged build fails, inspect the
