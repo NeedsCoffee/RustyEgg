@@ -33,7 +33,7 @@ The stable release profile uses size optimisation, link-time optimisation
 and stripped symbols. The older `--profile compact` command still works and
 uses the same settings in `target/compact/`.
 
-### Minimal Windows and browser releases
+### Minimal desktop and browser releases
 
 For a smaller standalone binary, rebuild the Rust standard library with
 the game. This requires nightly Rust and its source component. The commands
@@ -57,10 +57,12 @@ python3 tools/build-web.py --minimal
 Both browser builds write `target/site/`. Minimal builds abort immediately
 on a panic and omit panic locations and backtraces. Use the stable build
 for diagnostics. Release automation sets `RUSTYEGG_NIGHTLY` to
-`nightly-2026-12-25` for the Windows and browser packages. To reproduce
+`nightly-2026-12-25` for all release packages. To reproduce
 that toolchain locally, install that dated nightly instead of `nightly` in
-the commands above and set the same environment variable. Linux and macOS
-packages use stable Rust.
+the commands above and set the same environment variable. On Linux the workflow packages the minimal executable from
+`target/minimal/x86_64-unknown-linux-gnu/release/`. On macOS install both
+targets with the same nightly and use `bash tools/package-macos.sh --minimal`.
+The stable build commands below remain available for debugging.
 
 ## Windows x64
 

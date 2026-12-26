@@ -41,8 +41,20 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: rustup default stable
       - run: cargo test --release --locked
-      - if: runner.os != 'Windows'
-        run: cargo build --release --locked
+      - name: Build minimal desktop executable
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          rustup toolchain install "$RUSTYEGG_NIGHTLY" --profile minimal --component rust-src
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 tools/build_minimal.py --target x86_64-unknown-linux-gnu
+            cp target/minimal/x86_64-unknown-linux-gnu/release/rustyegg target/release/rustyegg
+          else
+            rustup target add --toolchain "$RUSTYEGG_NIGHTLY" aarch64-apple-darwin x86_64-apple-darwin
+            bash tools/package-macos.sh --minimal
+            cp target/RustyEgg.app/Contents/MacOS/RustyEgg target/release/rustyegg
+          fi
+          wc -c target/release/rustyegg
       - name: Check native Windows code on the headless runner
         if: runner.os == 'Windows'
         run: cargo test --release --locked --no-default-features -- --skip keyboard_resize_expose_and_close
@@ -64,10 +76,6 @@ jobs:
           else
             python3 tools/smoke.py
           fi
-      - if: runner.os == 'macOS'
-        run: |
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          bash tools/package-macos.sh
       - if: runner.os == 'Linux'
         run: tar -czf target/RustyEgg-linux-x86_64.tar.gz -C target/release rustyegg -C ../../assets rustyegg.svg rustyegg.desktop
       - name: Package and verify offline browser game

@@ -2,15 +2,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=11.0
+output=target
 for arch in aarch64 x86_64; do
-    cargo build --locked --release --target "$arch-apple-darwin"
+    if [[ ${1:-} == --minimal ]]; then
+        output=target/minimal
+        python3 tools/build_minimal.py --target "$arch-apple-darwin"
+    else
+        cargo build --locked --release --target "$arch-apple-darwin"
+    fi
+    wc -c "$output/$arch-apple-darwin/release/rustyegg"
 done
 
 version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
 app=target/RustyEgg.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/rustyegg.icns "$app/Contents/Resources/"
-lipo -create target/{aarch64,x86_64}-apple-darwin/release/rustyegg -output "$app/Contents/MacOS/RustyEgg"
+lipo -create "$output"/{aarch64,x86_64}-apple-darwin/release/rustyegg -output "$app/Contents/MacOS/RustyEgg"
 lipo "$app/Contents/MacOS/RustyEgg" -verify_arch arm64 x86_64
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
