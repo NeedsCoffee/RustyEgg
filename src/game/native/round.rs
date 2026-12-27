@@ -3,6 +3,12 @@ use super::Action;
 use super::Caption;
 use super::Game;
 use super::Hen;
+#[cfg(not(test))]
+use super::Phase::{
+    self, AnnouncePlayer, Attract, ClearGameOver, DeathSound, NextPlayer, PlacePlayer, Ready,
+    RetirePlayer, Spawn, StartLevel,
+};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::actors::{draw_bird, draw_hen, draw_player};
 use super::drawing::{draw_caption, show_player_number};
@@ -184,7 +190,7 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
                     .wrapping_mul(super::Board::TILE_SIZE)
                     .wrapping_add(20),
                 phase: super::HenPhase::Choose,
-                pose: Default::default(),
+                pose: super::super::hen::HenPose::default(),
                 direction: super::Direction::Right,
                 ..hen
             },

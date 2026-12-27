@@ -2,6 +2,9 @@ use super::Action;
 use super::DEATH_NOTES;
 use super::Game;
 use super::Note;
+#[cfg(not(test))]
+use super::Phase::{self, DeathSound, EndMovementSound, LoseLife, NextNote, UpdateActors};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::requests::sound;
 
@@ -9,7 +12,7 @@ pub(super) fn pickup_note(kind: super::Pickup) -> Note {
     Note::immediate_noise(3, if kind == super::Pickup::Grain { 5 } else { 6 }, 4)
 }
 
-pub(super) fn bonus_note() -> Note {
+pub(super) const fn bonus_note() -> Note {
     Note::immediate_noise(1, 4, 1)
 }
 
@@ -100,7 +103,7 @@ pub(super) fn movement_sound(g: &mut Game) -> Phase {
             }
             g.cycles += 29;
         }
-    };
+    }
     let note = movement_note(action, age);
     g.cycles += 4;
     #[cfg(test)]

@@ -1,7 +1,17 @@
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
-    UI::{HiDpi::*, WindowsAndMessaging::*},
+    UI::{
+        HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
+            SetProcessDpiAwarenessContext,
+        },
+        WindowsAndMessaging::{
+            GetClientRect, GetWindowRect, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW,
+            SM_CXICON, SM_CXSMICON, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos,
+            WM_SETICON,
+        },
+    },
 };
 
 pub fn enable_dpi_awareness() {
@@ -14,7 +24,7 @@ pub fn enable_dpi_awareness() {
 fn bounds(work: RECT, dpi: u32, frame: (i32, i32)) -> (i32, i32, i32, i32) {
     let w = work.right - work.left;
     let h = work.bottom - work.top;
-    let unit = (128 * dpi as i32 / 96)
+    let unit = (128 * dpi.cast_signed() / 96)
         .min((w - frame.0) / 5)
         .min((h - frame.1) / 4)
         .max(1);
@@ -57,14 +67,14 @@ pub fn center_handle(hwnd: windows_sys::Win32::Foundation::HWND) {
         }
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
+            cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap(),
             ..Default::default()
         };
         let mut outer = RECT::default();
         let mut client = RECT::default();
-        if GetMonitorInfoW(monitor, &mut info) == 0
-            || GetWindowRect(hwnd, &mut outer) == 0
-            || GetClientRect(hwnd, &mut client) == 0
+        if GetMonitorInfoW(monitor, &raw mut info) == 0
+            || GetWindowRect(hwnd, &raw mut outer) == 0
+            || GetClientRect(hwnd, &raw mut client) == 0
         {
             return;
         }

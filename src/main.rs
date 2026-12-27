@@ -102,7 +102,7 @@ impl Session {
     }
 
     fn edit_name(game: &mut Game, name: &mut String, k: Key, code: u8) {
-        use Key::*;
+        use Key::{Backspace, Enter};
         let c = game.key_character(code);
         match k {
             Enter => {
@@ -112,7 +112,7 @@ impl Session {
                 name.pop();
             }
             _ if (32..127).contains(&c) && name.len() < rustyegg::game::NAME_BYTES => {
-                name.push(c.to_ascii_uppercase() as char)
+                name.push(c.to_ascii_uppercase() as char);
             }
             _ => {}
         }
@@ -124,7 +124,7 @@ impl Session {
         down: impl Fn(Key) -> bool,
         pressed: impl Fn(Key) -> bool,
     ) -> bool {
-        use Key::*;
+        use Key::{Escape, Space};
         let Self {
             game,
             display,
@@ -142,7 +142,7 @@ impl Session {
                 commands.push(audio::Command::SkipIntro);
                 usize::from(intro::LAST_FIELD)
             } else {
-                now as usize / (1000 / intro::FIELD_HZ as usize)
+                usize::try_from(now).unwrap() / (1000 / intro::FIELD_HZ as usize)
             };
             let progress = intro.advance(field, pixels);
             if !skip && progress.complete && down(Space) {
@@ -273,7 +273,7 @@ fn run_session(window: &mut Window) -> Result<(), String> {
         #[cfg(linux_console)]
         window.read_keys().map_err(|e| e.to_string())?;
         let changed = session.poll(
-            started.elapsed().as_millis() as u64,
+            u64::try_from(started.elapsed().as_millis()).unwrap(),
             |key| window.is_key_down(key),
             #[cfg(not(linux_console))]
             |key| window.is_key_pressed(key, KeyRepeat::No),
@@ -290,13 +290,13 @@ fn run_session(window: &mut Window) -> Result<(), String> {
             |window, keys| match keymap::save(&key_path, keys) {
                 Ok(()) => window.set_title("RustyEgg"),
                 Err(error) => {
-                    window.set_title(&format!("RustyEgg - Could not save keys ({error})"))
+                    window.set_title(&format!("RustyEgg - Could not save keys ({error})"));
                 }
             },
             |window, table| match scores::save(&score_path, table) {
                 Ok(()) => window.set_title("RustyEgg"),
                 Err(error) => {
-                    window.set_title(&format!("RustyEgg - Could not save scores ({error})"))
+                    window.set_title(&format!("RustyEgg - Could not save scores ({error})"));
                 }
             },
         );

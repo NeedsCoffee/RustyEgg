@@ -2,11 +2,11 @@
 //! Keep timing independent of the order in which Rust evaluates the game rules.
 use super::{Action, Direction, Facing, HenPhase};
 
-pub(super) fn platform_direction(left: bool) -> u64 {
+pub(super) const fn platform_direction(left: bool) -> u64 {
     if left { 6 } else { 8 }
 }
 
-pub(super) fn platform_height(height: u8) -> u64 {
+pub(super) const fn platform_height(height: u8) -> u64 {
     match height {
         0..super::Board::TILE_SIZE => 21,
         super::Board::TILE_SIZE..super::Board::AFTER_WRAP => 25,
@@ -92,7 +92,7 @@ pub(super) fn hen_peck(direction: Direction, phase: HenPhase) -> u64 {
         + 3 * u64::from(phase == HenPhase::Peck)
 }
 
-pub(super) fn score_comparison(equal_digits: usize, qualifies: bool) -> u64 {
+pub(super) const fn score_comparison(equal_digits: usize, qualifies: bool) -> u64 {
     // Equal digits cost 20 cycles except for the final digit of a tie.
     let finish = if qualifies {
         259
@@ -108,7 +108,7 @@ pub(super) fn score_digit(earns_life: bool, carry: bool) -> u64 {
     29 + 4 * u64::from(earns_life) + 9 * u64::from(carry)
 }
 
-pub(super) fn direction_probe(direction: Direction, accessible: bool) -> u64 {
+pub(super) const fn direction_probe(direction: Direction, accessible: bool) -> u64 {
     match (direction, accessible) {
         (Direction::Left, true) => 3,
         (_, true) => 8,
@@ -123,7 +123,7 @@ pub(super) fn countdown_digit(old: u8) -> u64 {
 
 pub(super) const PLAYER_SELECTION_POLLS: u16 = 25_600;
 
-pub(super) fn player_poll(remaining: u16) -> u64 {
+pub(super) const fn player_poll(remaining: u16) -> u64 {
     if remaining.is_multiple_of(256) { 14 } else { 7 }
 }
 
@@ -149,7 +149,7 @@ pub(super) fn menu_delay(start: u64, budget: u64) -> (u64, u64) {
     (end, delay_cost(end) - spent)
 }
 
-pub(super) fn death_check(next: super::Phase, already_dead: bool) -> u64 {
+pub(super) const fn death_check(next: super::Phase, already_dead: bool) -> u64 {
     match (next, already_dead) {
         (super::Phase::Death, true) => 7,
         (super::Phase::Death, false) => 14,
@@ -172,7 +172,7 @@ pub(super) enum TurnSlot {
     Playing,
 }
 impl TurnSlot {
-    pub(super) fn cycles(self) -> u64 {
+    pub(super) const fn cycles(self) -> u64 {
         match self {
             Self::Inactive => 18,
             Self::Eliminated => 26,
@@ -181,16 +181,16 @@ impl TurnSlot {
     }
 }
 
-pub(super) fn lift_contact(slot: usize, moving: bool) -> u64 {
+pub(super) const fn lift_contact(slot: usize, moving: bool) -> u64 {
     30 + if moving { 4 } else { 1 } + if slot == 0 { 3 } else { 0 }
 }
 
 pub(super) fn ladder_retry(high: bool) -> u64 {
     26 + u64::from(high)
 }
-pub(super) fn walk_off_edge(right: bool) -> u64 {
+pub(super) const fn walk_off_edge(right: bool) -> u64 {
     if right { 33 } else { 30 }
 }
-pub(super) fn filter_reverse(direction: Direction) -> u64 {
+pub(super) const fn filter_reverse(direction: Direction) -> u64 {
     if direction.horizontal() { 33 } else { 31 }
 }

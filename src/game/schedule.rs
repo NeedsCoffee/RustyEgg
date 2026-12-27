@@ -28,7 +28,7 @@ impl Schedule {
         }
     }
 
-    pub(super) fn advance(&mut self) -> Update {
+    pub(super) const fn advance(&mut self) -> Update {
         self.tick = (self.tick + 1) % 8;
         match self.tick {
             0 => Update::Duck,
@@ -44,7 +44,7 @@ impl Schedule {
         }
     }
 
-    pub(super) fn footstep_due(self) -> bool {
+    pub(super) const fn footstep_due(self) -> bool {
         self.tick.is_multiple_of(2)
     }
 }

@@ -1,4 +1,7 @@
 use super::Game;
+#[cfg(not(test))]
+use super::Phase::{self, Attract, CheckLevel, CheckPause, Death, Input, ReadClock, StartBonus};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::actors::{animate_lift, collisions, update_birds};
 use super::requests::{FixedKey, poll_key};
@@ -6,22 +9,17 @@ use super::stages::award_life;
 #[cfg(test)]
 use super::trace_sites as sites;
 
-pub(super) fn read_clock(g: &mut Game) -> Phase {
-    // Host pacing has already accounted for the wait. Reading and resetting
-    // the clock takes 44 cycles, followed by six to resume play.
-    #[cfg(test)]
-    {
-        g.call(CheckClock.address() - 1);
-        g.resume();
-        g.call(EndClock.address() - 1);
-        g.resume();
-        g.c = true;
-        g.state.clock = [0; 2];
-        g.a = 4;
-        g.x = 0;
-        g.y = g.nz(0);
-    }
-    g.transition(CheckDeath, 50)
+#[cfg(test)]
+pub(super) fn trace_clock(g: &mut Game) {
+    g.call(CheckClock.address() - 1);
+    g.resume();
+    g.call(EndClock.address() - 1);
+    g.resume();
+    g.c = true;
+    g.state.clock = [0; 2];
+    g.a = 4;
+    g.x = 0;
+    g.y = g.nz(0);
 }
 
 pub(super) fn poll_pause(g: &mut Game) -> Phase {

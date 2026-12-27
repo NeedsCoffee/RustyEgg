@@ -10,6 +10,7 @@ const TENS: u8 = 6;
 const HUNDREDS: u8 = 5;
 const LIFE_PLACE: u8 = 3;
 
+#[derive(Clone, Copy)]
 pub(super) enum Award {
     Bonus,
     Grain,
@@ -24,12 +25,13 @@ pub(super) struct DigitChange {
 }
 
 impl DigitChange {
-    pub(super) fn earns_life(&self) -> bool {
+    pub(super) const fn earns_life(&self) -> bool {
         self.place == LIFE_PLACE
     }
 }
 
 impl Score {
+    #[must_use]
     pub fn from_digits(digits: [u8; 8]) -> Option<Self> {
         digits
             .iter()

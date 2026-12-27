@@ -1,4 +1,9 @@
-use Key::*;
+use Key::{
+    A, B, Backspace, C, Comma, D, Down, E, Enter, Escape, F, F1, F2, F3, F4, F5, F6, F7, F8, F9,
+    F10, G, H, I, J, K, Key0, Key1, Key2, Key3, Key4, Key5, Key6, Key7, Key8, Key9, L, Left,
+    LeftBracket, LeftCtrl, LeftShift, M, Minus, N, O, P, Period, Q, R, Right, RightBracket, S,
+    Semicolon, Slash, Space, T, Tab, U, Up, V, W, X, Y, Z,
+};
 #[cfg(not(any(native_windows, linux_console, target_arch = "wasm32")))]
 pub use minifb::Key;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]

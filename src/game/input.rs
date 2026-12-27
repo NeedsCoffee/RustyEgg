@@ -37,6 +37,7 @@ pub enum Control {
 }
 
 impl Control {
+    #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Right => "Right",
@@ -54,7 +55,7 @@ impl Bindings {
     pub(super) const DEFAULT_KEYS: [u8; 5] = [0x67, 0x66, 0x61, 0x41, 0x62];
 
     // Only the interpreter comparison needs complemented BBC key codes.
-    fn storage_code(code: u8) -> u8 {
+    const fn storage_code(code: u8) -> u8 {
         if cfg!(test) { !code } else { code }
     }
 
@@ -62,11 +63,11 @@ impl Bindings {
         self.0.map(Self::storage_code)
     }
 
-    pub(super) fn key(self, slot: Control) -> u8 {
+    pub(super) const fn key(self, slot: Control) -> u8 {
         Self::storage_code(self.0[slot as usize])
     }
 
-    pub(super) fn assign(&mut self, slot: Control, code: u8) {
+    pub(super) const fn assign(&mut self, slot: Control, code: u8) {
         self.0[slot as usize] = Self::storage_code(code);
     }
 }
@@ -112,19 +113,19 @@ impl Controls {
     const JUMP: u8 = 16;
     pub(super) const QUIT: Self = Self(128);
 
-    pub(super) fn press(&mut self, slot: Control) {
+    pub(super) const fn press(&mut self, slot: Control) {
         self.0 |= 1 << slot as usize;
     }
-    pub(super) fn idle(self) -> bool {
+    pub(super) const fn idle(self) -> bool {
         self.0 == 0
     }
-    pub(super) fn quit(self) -> bool {
+    pub(super) const fn quit(self) -> bool {
         self.0 & Self::QUIT.0 != 0
     }
-    pub(super) fn jump(self) -> bool {
+    pub(super) const fn jump(self) -> bool {
         self.0 & Self::JUMP != 0
     }
-    pub(super) fn direction_count(self) -> u32 {
+    pub(super) const fn direction_count(self) -> u32 {
         (self.0 & (Self::RIGHT | Self::LEFT | Self::DOWN | Self::UP)).count_ones()
     }
     pub(super) fn movement(self) -> (i8, i8) {

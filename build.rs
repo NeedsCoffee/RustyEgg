@@ -1,3 +1,4 @@
+use num_traits::ToPrimitive;
 use std::{env, fs, path::PathBuf};
 
 // Evaluate BASIC lines 120-270 once. Store vertices, not rasterised triangles.
@@ -7,8 +8,13 @@ fn logo_vertices() -> Vec<u8> {
     for (radius, step) in [(40, 24), (120, 15), (200, 15), (280, 15)] {
         let angles = (0..360).step_by(step).chain([354]);
         for angle in angles {
-            let radians = (angle as f64).to_radians();
-            let project = |v: f64| (v * radius as f64 + v.signum() * 1e-8) as i32;
+            let radians = f64::from(angle).to_radians();
+            let project = |v: f64| {
+                let scaled = v * f64::from(radius);
+                (scaled + 1e-8_f64.copysign(v))
+                    .to_i32()
+                    .expect("bounded logo radius")
+            };
             let x = project(radians.sin());
             // BBC BASIC's COS(RAD(300)) is just below one half.
             let y = if angle == 300 {
@@ -16,7 +22,10 @@ fn logo_vertices() -> Vec<u8> {
             } else {
                 project(radians.cos())
             };
-            vertices.extend([(81 + x.div_euclid(8)) as u8, (131 - y.div_euclid(4)) as u8]);
+            vertices.extend([
+                u8::try_from(81 + x.div_euclid(8)).unwrap(),
+                u8::try_from(131 - y.div_euclid(4)).unwrap(),
+            ]);
         }
     }
     vertices
@@ -35,11 +44,8 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("logo.bin"), logo_vertices()).unwrap();
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
     #[cfg(windows)]
-    {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=assets/rustyegg.ico");
         winresource::WindowsResource::new()
             .set_icon("assets/rustyegg.ico")

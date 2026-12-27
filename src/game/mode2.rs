@@ -9,15 +9,15 @@ pub const BAND_HEIGHT: usize = 8;
 pub const BAND_BYTES: usize = WIDTH / 2 * BAND_HEIGHT;
 pub const SCREEN_BYTES: usize = WIDTH / 2 * HEIGHT;
 
-pub(super) fn column_offset(x: usize) -> usize {
+pub(super) const fn column_offset(x: usize) -> usize {
     x / 2 * BAND_HEIGHT
 }
 
-pub(super) fn offset(x: usize, y: usize) -> usize {
+pub(super) const fn offset(x: usize, y: usize) -> usize {
     y / BAND_HEIGHT * BAND_BYTES + column_offset(x) + y % BAND_HEIGHT
 }
 
-pub(super) fn next_row(offset: usize) -> (usize, bool) {
+pub(super) const fn next_row(offset: usize) -> (usize, bool) {
     let band_end = offset % BAND_HEIGHT == BAND_HEIGHT - 1;
     let stride = if band_end {
         BAND_BYTES - BAND_HEIGHT + 1
@@ -66,7 +66,7 @@ impl Default for Decoder {
 }
 
 impl Decoder {
-    pub(super) fn at_command_start(&self) -> bool {
+    pub(super) const fn at_command_start(&self) -> bool {
         self.used == 0
     }
     pub(super) fn write(&mut self, screen: &mut [u8; SCREEN_BYTES], b: u8) {
@@ -163,6 +163,7 @@ pub(super) fn draw_character(
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct PixelPosition {
     pub(super) offset: usize,
     pub(super) half: u8,

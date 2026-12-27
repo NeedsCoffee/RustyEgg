@@ -897,6 +897,7 @@ dependencies = [
  "drm",
  "libc",
  "minifb",
+ "num-traits",
  "rustyegg-oracle",
  "windows",
  "windows-sys 0.61.2",

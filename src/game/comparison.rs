@@ -2,7 +2,38 @@
 use super::*;
 
 impl Game {
-    pub(super) fn nz(&mut self, v: u8) -> u8 {
+    pub(super) fn transition(&mut self, next: Phase, cycles: u64) -> Phase {
+        self.cycles += cycles;
+        let expected = self.continuations.pop().unwrap();
+        assert_eq!(self.resume(), expected.address());
+        if expected == TestReturn {
+            assert_eq!(next, PlayFootstep);
+            return expected;
+        }
+        assert_eq!(next, expected);
+        next
+    }
+    pub(super) fn after_request(&mut self) -> Phase {
+        self.request = Request::None;
+        if self.comparing_reference {
+            return Phase::from_address(self.resume());
+        }
+        let next = self
+            .pending
+            .host
+            .take()
+            .expect("missing host response phase");
+        self.transition(next, 0)
+    }
+    pub(super) fn exit_attract_mode(&mut self) {
+        self.pending.menu = None;
+        debug_assert_eq!(self.continuations.first(), Some(&Phase::ChoosePlayers));
+        self.continuations.truncate(1);
+        self.x = self.nz(self.state.menu_depth);
+        self.sp = self.x;
+    }
+
+    pub(super) const fn nz(&mut self, v: u8) -> u8 {
         self.n = v >= 128;
         self.z = v == 0;
         v

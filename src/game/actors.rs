@@ -12,11 +12,11 @@ pub(super) enum DuckPose {
 }
 
 impl DuckPose {
-    pub(super) fn faces_right(self) -> bool {
+    pub(super) const fn faces_right(self) -> bool {
         matches!(self, Self::Right | Self::RightFlap)
     }
 
-    pub(super) fn flap(self, right: bool) -> Self {
+    pub(super) const fn flap(self, right: bool) -> Self {
         match (right, self) {
             (true, Self::Right | Self::Left) => Self::RightFlap,
             (false, Self::Right | Self::Left) => Self::LeftFlap,
@@ -25,7 +25,7 @@ impl DuckPose {
         }
     }
 
-    pub(super) fn sprite(self) -> SpriteId {
+    pub(super) const fn sprite(self) -> SpriteId {
         match self {
             Self::Right => SpriteId::from_code(15),
             Self::RightFlap => SpriteId::from_code(16),
@@ -62,10 +62,10 @@ impl Duck {
         };
     }
 
-    pub(super) fn set_released(&mut self, released: bool) {
+    pub(super) const fn set_released(&mut self, released: bool) {
         #[cfg(test)]
         {
-            self.free = u8::from(released);
+            self.free = released as u8;
         }
         #[cfg(not(test))]
         {
@@ -73,7 +73,7 @@ impl Duck {
         }
     }
 
-    pub(super) fn released(self) -> bool {
+    pub(super) const fn released(self) -> bool {
         #[cfg(test)]
         {
             self.free != 0
@@ -84,11 +84,11 @@ impl Duck {
         }
     }
 
-    pub(super) fn pose(self) -> DuckPose {
+    pub(super) const fn pose(self) -> DuckPose {
         #[cfg(test)]
         {
             use DuckPose::*;
-            [Right, RightFlap, Left, LeftFlap][usize::from(self.pose)]
+            [Right, RightFlap, Left, LeftFlap][self.pose as usize]
         }
         #[cfg(not(test))]
         {
@@ -96,7 +96,7 @@ impl Duck {
         }
     }
 
-    pub(super) fn advance(&mut self, right: bool) {
+    pub(super) const fn advance(&mut self, right: bool) {
         self.x = self.x.wrapping_add_signed(self.dx);
         self.y = self.y.wrapping_add_signed(self.dy);
         let pose = self.pose().flap(right);
@@ -139,7 +139,7 @@ impl Lift {
         }
     }
 
-    pub(super) fn next_height(&self) -> (u8, bool) {
+    pub(super) fn next_height(self) -> (u8, bool) {
         let height = self.y[self.moving_slot()].wrapping_add(2);
         let reset = height == 224;
         (if reset { 6 } else { height }, reset)

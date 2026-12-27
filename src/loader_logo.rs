@@ -10,11 +10,13 @@ struct Canvas {
     ink: Vec<u8>,
 }
 impl Canvas {
-    fn project(x: i32, y: i32) -> Point {
+    const fn project(x: i32, y: i32) -> Point {
         (81 + x.div_euclid(8), 131 - y.div_euclid(4))
     }
     fn span(&mut self, y: i32, left: i32, right: i32, c: u8) {
-        self.ink[(y * 160 + left) as usize..=(y * 160 + right) as usize].fill(c);
+        self.ink
+            [usize::try_from(y * 160 + left).unwrap()..=usize::try_from(y * 160 + right).unwrap()]
+            .fill(c);
     }
     fn triangle(&mut self, a: Point, b: Point, c: Point, ink: u8) {
         self.clipped_triangle(a, b, c, ink, 0..256);
@@ -28,24 +30,25 @@ impl Canvas {
         lines: std::ops::Range<i32>,
     ) {
         let mut edges = [(160, -1); 256];
-        for (mut u, mut v) in [(a, b), (b, c), (c, a)] {
-            if u.1 > v.1 {
-                std::mem::swap(&mut u, &mut v);
+        for (mut start, mut end) in [(a, b), (b, c), (c, a)] {
+            if start.1 > end.1 {
+                std::mem::swap(&mut start, &mut end);
             }
-            let dx = (v.0 - u.0).abs();
-            let dy = v.1 - u.1;
-            let n = if dy == 0 { dx.max(1) } else { dy };
-            for i in 0..=n {
-                let x = u.0 + (v.0 - u.0).signum() * ((i * dx + n / 2) / n);
-                let y = u.1 + (i * dy + n / 2) / n;
-                let e = &mut edges[y as usize];
-                e.0 = e.0.min(x);
-                e.1 = e.1.max(x);
+            let dx = (end.0 - start.0).abs();
+            let dy = end.1 - start.1;
+            let steps = if dy == 0 { dx.max(1) } else { dy };
+            for step in 0..=steps {
+                let column =
+                    start.0 + (end.0 - start.0).signum() * ((step * dx + steps / 2) / steps);
+                let y = start.1 + (step * dy + steps / 2) / steps;
+                let edge = &mut edges[usize::try_from(y).unwrap()];
+                edge.0 = edge.0.min(column);
+                edge.1 = edge.1.max(column);
             }
         }
-        for (y, (l, r)) in edges.into_iter().enumerate() {
-            if r >= l && lines.contains(&(y as i32)) {
-                self.span(y as i32, l, r, ink);
+        for (y, (left, right)) in (0..).zip(edges) {
+            if right >= left && lines.contains(&y) {
+                self.span(y, left, right, ink);
             }
         }
     }
@@ -55,9 +58,10 @@ impl Canvas {
             for (row, &limit) in clip.iter().enumerate() {
                 let bits = include_bytes!("../assets/font.bin")[start + row];
                 for j in 0..8 {
-                    let col = x + i as i32 * 8 + j;
+                    let col = x + i32::try_from(i).unwrap() * 8 + j;
                     if col < limit && bits & (128 >> j) != 0 {
-                        self.ink[(y + row as i32) as usize * 160 + col as usize] = c;
+                        self.ink[(usize::try_from(y).unwrap() + row) * 160
+                            + usize::try_from(col).unwrap()] = c;
                     }
                 }
             }
@@ -137,7 +141,7 @@ impl Canvas {
         .iter()
         .enumerate()
         {
-            self.text(23, 20 + i as i32 * 8, *s, 6, [160; 7]);
+            self.text(23, 20 + i32::try_from(i).unwrap() * 8, *s, 6, [160; 7]);
         }
     }
     // DATA 780-930. Each triangle ends on the 45-degree diagonal.
@@ -319,7 +323,7 @@ fn expand_palette(c: Canvas, p: &mut [u32], t: usize) {
         if ink != 0 {
             let j = i / 160 * 1280 + i % 160 * 4;
             for start in [j, j + 640] {
-                p[start..start + 4].fill(color(ink as u32));
+                p[start..start + 4].fill(color(u32::from(ink)));
             }
         }
     }

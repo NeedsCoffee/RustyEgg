@@ -1,6 +1,9 @@
 use super::super::ranking::{Award, DigitChange};
 use super::Caption;
 use super::Game;
+#[cfg(not(test))]
+use super::Phase::{self, CommitScore, CopyName, DisableEscape, FlushKeys, ReadName, ShowRanking};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::Request;
 use super::drawing::{draw_caption, show_player_number};
@@ -117,7 +120,7 @@ pub(super) fn seed_scores(g: &mut Game) {
     snapshot!(g, a = 1, y = 4, c = true);
 }
 fn row_y(index: usize) -> u16 {
-    704 - 48 * index as u16
+    704 - 48 * u16::try_from(index).unwrap()
 }
 
 pub(super) fn find_score(g: &mut Game) -> Option<usize> {
@@ -125,7 +128,7 @@ pub(super) fn find_score(g: &mut Game) -> Option<usize> {
     let score = g.state.score;
     for index in 0..g.state.rankings.len() {
         #[cfg(test)]
-        let rank = index as u8 + 1;
+        let rank = u8::try_from(index).unwrap() + 1;
         #[cfg(test)]
         {
             g.state.counter = rank;
@@ -164,7 +167,7 @@ pub(super) fn find_score(g: &mut Game) -> Option<usize> {
 
 fn insert_score(g: &mut Game, index: usize) {
     #[cfg(test)]
-    let rank = index as u8 + 1;
+    let rank = u8::try_from(index).unwrap() + 1;
     // The displaced row aliases retired gameplay state only in the oracle.
     #[cfg(test)]
     if rank < 10 {
@@ -200,7 +203,7 @@ pub(super) fn show_scores(g: &mut Game) {
     }
     g.cycles += 27;
     for index in 0..g.state.rankings.len() {
-        let rank = index as u8 + 1;
+        let rank = u8::try_from(index).unwrap() + 1;
         at_site!(
             g,
             sites::SHOW_SCORES_SITE_DRAW_CAPTION_2,
@@ -326,7 +329,7 @@ pub(super) fn request_name(g: &mut Game) -> Phase {
 pub(super) fn copy_name(g: &mut Game) -> Phase {
     let index = g.name_row.take().expect("qualified score");
     #[cfg(test)]
-    let rank = index as u8 + 1;
+    let rank = u8::try_from(index).unwrap() + 1;
     snapshot!(g, x = rank);
     #[cfg(test)]
     g.invoke(10541, |g| trace_score_row(g, rank));

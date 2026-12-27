@@ -1,4 +1,10 @@
-use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Graphics::Gdi::{
+    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, HDC, ReleaseDC, SRCCOPY, StretchDIBits,
+};
+#[cfg(test)]
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+};
 
 // Keep the full compact frame available for expose paints. Only bypass
 // full submission when the client and source dimensions are unchanged.
@@ -33,31 +39,36 @@ fn band_runs(mut mask: u32) -> impl Iterator<Item = (u32, u32)> {
 }
 
 fn paint(dc: HDC, frame: &[u32], width: usize, mask: u32) -> bool {
+    const BAND: usize = crate::display::COMPACT_WIDTH * rustyegg::game::BAND_HEIGHT;
+    let Ok(width) = i32::try_from(width) else {
+        return false;
+    };
+    let source_width = i32::try_from(crate::display::COMPACT_WIDTH).unwrap();
     let mut info = BITMAPINFO::default();
     let header = &mut info.bmiHeader;
-    header.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    header.biSize = u32::try_from(size_of::<BITMAPINFOHEADER>()).unwrap();
     header.biPlanes = 1;
     header.biBitCount = 32;
-    header.biWidth = crate::display::COMPACT_WIDTH as i32;
-    let scale = width as i32 / rustyegg::game::LOGICAL_WIDTH as i32;
+    header.biWidth = source_width;
+    let scale = width / i32::try_from(rustyegg::game::LOGICAL_WIDTH).unwrap();
     for (first, count) in band_runs(mask) {
-        info.bmiHeader.biHeight = -(count as i32) * 8;
+        info.bmiHeader.biHeight = -(count.cast_signed()) * 8;
         // Eight source rows map to exactly four scale units, even at odd scales.
-        const BAND: usize = crate::display::COMPACT_WIDTH * rustyegg::game::BAND_HEIGHT;
+
         let rows = &frame[first as usize * BAND..(first + count) as usize * BAND];
         let copied = unsafe {
             StretchDIBits(
                 dc,
                 0,
-                first as i32 * 4 * scale,
-                width as i32,
-                count as i32 * 4 * scale,
+                first.cast_signed() * 4 * scale,
+                width,
+                count.cast_signed() * 4 * scale,
                 0,
                 0,
-                crate::display::COMPACT_WIDTH as i32,
-                count as i32 * 8,
+                source_width,
+                count.cast_signed() * 8,
                 rows.as_ptr().cast(),
-                &info,
+                &raw const info,
                 DIB_RGB_COLORS,
                 SRCCOPY,
             )

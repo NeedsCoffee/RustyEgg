@@ -41,20 +41,20 @@ fn glyph(code: u8, line: usize, mosaic: bool) -> u16 {
     bits
 }
 
-fn cell(p: &mut [u32], x: usize, y: usize, code: u8, fg: u32, bg: u32, mosaic: bool) {
+fn cell(pixels: &mut [u32], x: usize, y: usize, code: u8, fg: u32, bg: u32, mosaic: bool) {
     let bits = glyph(code, y % 20, mosaic);
     for i in 0..16 {
-        let a = i * 3 / 4;
-        let b = (i * 3 + 2) / 4;
-        let mask = (1 << a) | (1 << b);
-        let mut c = 0;
+        let first_bit = i * 3 / 4;
+        let last_bit = (i * 3 + 2) / 4;
+        let mask = (1 << first_bit) | (1 << last_bit);
+        let mut colour = 0;
         if bits & mask != 0 {
-            c |= fg;
+            colour |= fg;
         }
         if bits & mask != mask {
-            c |= bg;
+            colour |= bg;
         }
-        p[(8 + y) * 640 + x + i] = color(c);
+        pixels[(8 + y) * 640 + x + i] = color(colour);
     }
 }
 
@@ -70,21 +70,20 @@ const BOOT: [(usize, &[u8]); 8] = [
     (12, CHAIN_COMMAND),
 ];
 
-fn boot_field(row: usize, j: usize, y: usize) -> usize {
+const fn boot_field(row: usize, j: usize, y: usize) -> usize {
     let start = match row {
         1 | 3 => 0,
         5 => 40,
         7 if j == 0 => 40,
         7 | 8 | 10 => 51,
         11 if j == 0 => 51,
-        11 => 52,
         12 if j == 23 && y < 8 => 53,
         _ => 52,
     };
     start + ((start ^ y) & 1)
 }
 
-fn instruction_field(r: usize, j: usize, l: usize) -> usize {
+const fn instruction_field(r: usize, j: usize, l: usize) -> usize {
     match r {
         24 => 1187,
         6 => 1188,
@@ -196,7 +195,7 @@ pub fn instructions(p: &mut [u32], t: usize) {
             let mut fg = if r == 24 { 4 } else { 7 };
             for (j, &ch) in text.iter().enumerate() {
                 if ch >= 128 {
-                    fg = (ch & 7) as u32;
+                    fg = u32::from(ch & 7);
                     continue;
                 }
                 for l in (parity..20).step_by(2) {
@@ -220,11 +219,11 @@ pub fn instructions(p: &mut [u32], t: usize) {
 
 // During MODE 7 -> MODE 5 the ULA switches before the old screen clears.
 // The last rows briefly decode the BASIC command line as packed graphics.
-pub fn switch(p: &mut [u32], t: usize) {
-    if t == 78 {
+pub fn switch(pixels: &mut [u32], field: usize) {
+    if field == 78 {
         for y in 447..512 {
             for x in (0..640).step_by(4) {
-                let c = match y {
+                let colour = match y {
                     447 | 449 if x < 636 => 7,
                     450..=455 if x < 620 => 7,
                     456.. if x < 12 => 0,
@@ -235,13 +234,13 @@ pub fn switch(p: &mut [u32], t: usize) {
                     484 | 485 if x < 524 && x % 16 == 12 => 7,
                     _ => 0,
                 };
-                p[y * 640 + x..y * 640 + x + 4].fill(color(c));
+                pixels[y * 640 + x..y * 640 + x + 4].fill(color(colour));
             }
         }
     } else {
-        p[22 * 640 + 12..22 * 640 + 44].fill(color(7));
-        p[23 * 640 + 12..23 * 640 + 44].fill(color(7));
-        if t != 79 {
+        pixels[22 * 640 + 12..22 * 640 + 44].fill(color(7));
+        pixels[23 * 640 + 12..23 * 640 + 44].fill(color(7));
+        if field != 79 {
             return;
         }
         for (y, col, bytes, columns, pad) in [
@@ -265,12 +264,12 @@ pub fn switch(p: &mut [u32], t: usize) {
                         .unwrap_or(pad);
                     for k in 0..4 {
                         let bits = byte >> (3 - k);
-                        let c = [0, 1, 3, 7][(bits & 1 | ((bits >> 3) & 2)) as usize];
+                        let colour = [0, 1, 3, 7][(bits & 1 | ((bits >> 3) & 2)) as usize];
                         for dy in 0..2 {
                             let x = 12 + j * 16 + 4 * k;
                             if x < 640 {
                                 let i = (y + line * 2 + dy) * 640 + x;
-                                p[i..i + 4].fill(color(c));
+                                pixels[i..i + 4].fill(color(colour));
                             }
                         }
                     }

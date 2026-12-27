@@ -51,6 +51,12 @@ struct FrameContext {
 
 const CYCLES_PER_MS: u64 = 2_000;
 
+// The host clock wraps at 16 bits after each duration calculation.
+const fn wrapping_millis(value: u64) -> u16 {
+    let [low, high, ..] = value.to_le_bytes();
+    u16::from_le_bytes([low, high])
+}
+
 #[derive(Clone, Default, PartialEq)]
 struct KeyboardResponse {
     pressed: bool,
@@ -69,6 +75,12 @@ struct Shortcuts {
     level_skip_held: bool,
     add_life_held: bool,
     used_shortcut: [bool; GameState::PLAYER_SLOTS as usize],
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct PendingSaves {
+    keys: bool,
+    scores: bool,
 }
 
 #[derive(Clone)]
@@ -123,9 +135,8 @@ pub struct Game {
     vdu: mode2::Decoder,
     pub name: Option<String>,
     initial_scores: Option<HighScores>,
-    scores_changed: bool,
+    pending_saves: PendingSaves,
     initial_keys: Option<[u8; 5]>,
-    keys_changed: bool,
     #[cfg(test)]
     trace_site: u16,
     #[cfg(test)]
@@ -156,6 +167,13 @@ mod rng;
 mod schedule;
 mod state;
 use input::FixedKey;
+#[cfg(not(test))]
+use phase::Phase::{
+    self, AskUp, Boot, ChoosePlayers, CommitScore, Configured, ContinueBonus, Delay, EnterScore,
+    FirstEnvelope, Initialise, Input, KeyboardRequest, MenuDelay, NextLevel, ReadClock,
+    ShowRanking, Spawn, StartBonus, SystemRequest,
+};
+#[cfg(test)]
 use phase::Phase::{self, *};
 use state::GameState;
 
@@ -181,7 +199,7 @@ impl Note {
     const IMMEDIATE_TONE: u8 = Self::QUEUED_TONE | Self::FLUSH_QUEUE;
     const IMMEDIATE_NOISE: u8 = Self::FLUSH_QUEUE;
 
-    fn queued_tone(envelope: u8, pitch: u8, duration: u8) -> Self {
+    const fn queued_tone(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
             channel: Self::QUEUED_TONE,
             envelope,
@@ -189,7 +207,7 @@ impl Note {
             duration,
         }
     }
-    fn immediate_tone(envelope: u8, pitch: u8, duration: u8) -> Self {
+    const fn immediate_tone(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
             channel: Self::IMMEDIATE_TONE,
             envelope,
@@ -197,7 +215,7 @@ impl Note {
             duration,
         }
     }
-    fn immediate_noise(envelope: u8, pitch: u8, duration: u8) -> Self {
+    const fn immediate_noise(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
             channel: Self::IMMEDIATE_NOISE,
             envelope,
@@ -206,18 +224,22 @@ impl Note {
         }
     }
 
+    #[must_use]
     pub fn services(self) -> u16 {
         5 * u16::from(self.duration) - u16::from(self.flushes_queue())
     }
 
+    #[must_use]
     pub fn voice(self) -> usize {
         3 - usize::from(self.channel & Self::CHANNEL_MASK)
     }
-    pub fn flushes_queue(self) -> bool {
+    #[must_use]
+    pub const fn flushes_queue(self) -> bool {
         self.channel & Self::FLUSH_QUEUE != 0
     }
 
-    pub fn command(self) -> [u8; 8] {
+    #[must_use]
+    pub const fn command(self) -> [u8; 8] {
         [
             self.channel,
             0,
@@ -335,6 +357,7 @@ fn compact_blocks_match_original() {
 }
 
 impl Game {
+    #[must_use]
     pub fn desktop() -> Self {
         Self {
             desktop_keyboard: true,
@@ -355,13 +378,16 @@ impl Game {
         self.state.record_death();
     }
 
+    #[must_use]
     pub fn rankings(&self) -> &HighScores {
         &self.state.rankings
     }
 
+    #[must_use]
     pub fn screen(&self) -> &[u8; mode2::SCREEN_BYTES] {
         &self.state.screen
     }
+    #[must_use]
     pub fn key_character(&self, code: u8) -> u8 {
         #[cfg(test)]
         let table = &self.state.keyboard;
@@ -369,6 +395,7 @@ impl Game {
         let table = KEY_CHARACTERS;
         table.get(usize::from(code)).copied().unwrap_or_default()
     }
+    #[must_use]
     pub fn checked_binding(&self, index: usize) -> Option<u8> {
         input::Control::POLL
             .get(index)
@@ -377,9 +404,11 @@ impl Game {
 
     /// # Panics
     /// Panics for indices outside the five control slots.
+    #[must_use]
     pub fn binding(&self, index: usize) -> u8 {
         self.state.bindings.key(input::Control::POLL[index])
     }
+    #[must_use]
     pub fn boot() -> Self {
         let mut state = bytemuck::allocation::zeroed_box::<GameState>();
         #[cfg(test)]
@@ -453,9 +482,8 @@ impl Game {
             vdu: mode2::Decoder::default(),
             name: None,
             initial_scores: None,
-            scores_changed: false,
+            pending_saves: PendingSaves::default(),
             initial_keys: None,
-            keys_changed: false,
             #[cfg(test)]
             transitions: false,
             #[cfg(test)]
@@ -468,18 +496,19 @@ impl Game {
             ticks: 0,
         }
     }
-    pub fn restore_keys_on_boot(&mut self, keys: [u8; 5]) {
+    pub const fn restore_keys_on_boot(&mut self, keys: [u8; 5]) {
         self.initial_keys = Some(keys);
     }
     pub fn take_completed_keys(&mut self) -> Option<[u8; 5]> {
-        std::mem::take(&mut self.keys_changed).then(|| self.state.bindings.keys())
+        std::mem::take(&mut self.pending_saves.keys).then(|| self.state.bindings.keys())
     }
-    pub fn restore_scores_on_boot(&mut self, scores: HighScores) {
+    pub const fn restore_scores_on_boot(&mut self, scores: HighScores) {
         self.initial_scores = Some(scores);
     }
     pub fn take_completed_scores(&mut self) -> Option<&HighScores> {
-        std::mem::take(&mut self.scores_changed).then_some(&self.state.rankings)
+        std::mem::take(&mut self.pending_saves.scores).then_some(&self.state.rankings)
     }
+    #[must_use]
     pub fn entering_name(&self) -> bool {
         matches!(self.operation(), Request::Name)
     }
@@ -490,18 +519,9 @@ impl Game {
         }
         self.vdu.cursor = cursor;
     }
-    fn transition(&mut self, next: Phase, cycles: u64) -> Phase {
+    #[cfg(not(test))]
+    const fn transition(&mut self, next: Phase, cycles: u64) -> Phase {
         self.cycles += cycles;
-        #[cfg(test)]
-        {
-            let expected = self.continuations.pop().unwrap();
-            assert_eq!(self.resume(), expected.address());
-            if expected == TestReturn {
-                assert_eq!(next, PlayFootstep);
-                return expected;
-            }
-            assert_eq!(next, expected);
-        }
         next
     }
 
@@ -518,34 +538,19 @@ impl Game {
         }
     }
 
-    fn after_request(&mut self) -> Phase {
-        #[cfg(test)]
-        {
-            self.request = Request::None;
-        }
-        #[cfg(test)]
-        if self.comparing_reference {
-            return Phase::from_address(self.resume());
-        }
-        let next = self
+    #[cfg(not(test))]
+    const fn after_request(&mut self) -> Phase {
+        let (_, next) = self
             .pending
             .host
             .take()
             .expect("missing host response phase");
-        #[cfg(not(test))]
-        let (_, next) = next;
         self.transition(next, 0)
     }
 
-    fn exit_attract_mode(&mut self) {
+    #[cfg(not(test))]
+    const fn exit_attract_mode(&mut self) {
         self.pending.menu = None;
-        #[cfg(test)]
-        {
-            debug_assert_eq!(self.continuations.first(), Some(&Phase::ChoosePlayers));
-            self.continuations.truncate(1);
-            self.x = self.nz(self.state.menu_depth);
-            self.sp = self.x;
-        }
     }
 
     fn write(&mut self, byte: u8) {
@@ -566,7 +571,7 @@ impl Game {
     fn output_byte(&mut self, byte: u8) {
         if self.vdu.at_command_start() && self.ticks > 0 {
             self.presentation += match byte {
-                16 => 1180000,
+                16 => 1_180_000,
                 32..=127 => 10400,
                 _ => 194,
             };
@@ -590,16 +595,19 @@ impl Game {
     pub fn submit_name(&mut self, name: String) {
         self.name = Some(name);
     }
+    #[must_use]
     pub fn awaiting_name(&self) -> bool {
         self.entering_name() && self.name.is_none()
     }
     pub fn drain_sounds(&mut self) -> impl Iterator<Item = SoundEvent> + '_ {
         self.sounds.drain(..)
     }
-    pub fn ticks(&self) -> usize {
+    #[must_use]
+    pub const fn ticks(&self) -> usize {
         self.ticks
     }
-    pub fn step_ms(&self) -> u16 {
+    #[must_use]
+    pub const fn step_ms(&self) -> u16 {
         self.step_ms
     }
 
@@ -654,7 +662,7 @@ impl Game {
         self.keys.contains(&code)
     }
 
-    fn reset_spawn_clock(&mut self) {
+    const fn reset_spawn_clock(&mut self) {
         self.first_update = true;
         self.irq_delay_ms = 0;
     }
@@ -664,7 +672,7 @@ impl Game {
         // Work continues between the clock interrupts. A late reset
         // shortens the next wait until an entire centisecond is missed.
         let previous = self.irq_delay_ms;
-        let work_ms = ((elapsed) * 108 / 200000) as u16 + previous;
+        let work_ms = wrapping_millis(elapsed * 108 / 200_000) + previous;
         let duration = if self.first_update {
             10
         } else {
@@ -684,11 +692,11 @@ impl Game {
         };
         let overhead = if after_bonus { 1074 } else { 1045 };
         let draw = (self.presentation + elapsed * overhead / 1000 + 1000) / CYCLES_PER_MS;
-        let ms = duration + draw as u16;
+        let ms = duration + wrapping_millis(draw);
         self.step_ms = if after_bonus {
             let base = ms + 9;
             if self.pacing.movement_audio {
-                ((u64::from(base) * 1024 + 500) / 1000) as u16
+                wrapping_millis((u64::from(base) * 1024 + 500) / 1000)
             } else {
                 base
             }
@@ -698,7 +706,7 @@ impl Game {
         self.pacing.bonus_audio = false;
     }
 
-    fn advance_bonus(&mut self, elapsed: u64) {
+    const fn advance_bonus(&mut self, elapsed: u64) {
         const BONUS_DENOMINATOR: u64 = 20_000_000;
         let irq = if self.pacing.movement_audio {
             11004
@@ -706,7 +714,7 @@ impl Game {
             10744
         };
         self.bonus_remainder += elapsed * irq;
-        self.step_ms = (self.bonus_remainder / BONUS_DENOMINATOR) as u16;
+        self.step_ms = wrapping_millis(self.bonus_remainder / BONUS_DENOMINATOR);
         self.bonus_remainder %= BONUS_DENOMINATOR;
     }
 
@@ -778,7 +786,7 @@ impl Game {
             }
             let flush = note.flushes_queue();
             let launch = if flush && playing {
-                (self.cycles - start).div_ceil(CYCLES_PER_MS) as u16
+                wrapping_millis((self.cycles - start).div_ceil(CYCLES_PER_MS))
             } else {
                 0
             };
@@ -789,7 +797,7 @@ impl Game {
         let offset = if wait_ms > 0 {
             wait_ms
         } else if playing || bonus {
-            (self.cycles - start).div_ceil(CYCLES_PER_MS) as u16
+            wrapping_millis((self.cycles - start).div_ceil(CYCLES_PER_MS))
         } else {
             0
         };
@@ -833,14 +841,15 @@ impl Game {
             if playing && wait_ms != 0 {
                 self.step_ms = wait_ms;
             } else if !playing {
-                self.step_ms = ((self.cycles - start + 1000) / CYCLES_PER_MS).max(1) as u16;
+                self.step_ms =
+                    wrapping_millis(((self.cycles - start + 1000) / CYCLES_PER_MS).max(1));
             }
             self.ticks += 1;
             return std::ops::ControlFlow::Break(());
         }
         let used = self.cycles - start;
         if !playing && used >= FRAME_CYCLES && matches!(p, MenuDelay | KeyboardRequest) {
-            self.step_ms = ((used + self.presentation) / CYCLES_PER_MS).max(30) as u16;
+            self.step_ms = wrapping_millis(((used + self.presentation) / CYCLES_PER_MS).max(30));
             return std::ops::ControlFlow::Break(());
         }
         if used > MAX_STEP_CYCLES
@@ -851,6 +860,64 @@ impl Game {
         std::ops::ControlFlow::Continue(())
     }
 
+    fn handle_system_request(&mut self, frame: FrameContext, wait_ms: u16) -> Option<Phase> {
+        match self.operation() {
+            #[cfg(test)]
+            Request::Clock => self.state.clock = 3u16.to_le_bytes(),
+            Request::Sound(note) => {
+                match self.admit_sound(frame, wait_ms, note) {
+                    Ok(event) => self.sounds.push(event),
+                    Err(delay) => {
+                        self.step_ms = delay;
+                        return None;
+                    }
+                }
+                self.cycles += 645;
+            }
+            Request::Name => {
+                let name = self.name.take()?;
+
+                let len = name.len().min(NAME_BYTES);
+                let bytes = &name.as_bytes()[..len];
+                #[cfg(not(test))]
+                {
+                    let prefix = bytes
+                        .split(|&byte| byte == b'\r')
+                        .next()
+                        .unwrap_or_default();
+                    self.accepted_name.len = prefix.len();
+                    self.accepted_name.bytes[..prefix.len()].copy_from_slice(prefix);
+                }
+                #[cfg(test)]
+                {
+                    self.state.entered_name[..len].copy_from_slice(bytes);
+                    self.state.entered_name[len] = 13;
+                    self.y = len as u8;
+                    self.c = false;
+                }
+            }
+            #[cfg(test)]
+            Request::SystemBarrier => {}
+            _ => unreachable!(),
+        }
+        Some(self.after_request())
+    }
+
+    fn handle_delay(&mut self, start: u64) {
+        // Active sound envelopes extend the wait.
+        let Request::DelayFor(units) = self.operation() else {
+            unreachable!()
+        };
+        self.delay_for(units, self.cycles - start);
+        #[cfg(test)]
+        {
+            self.x = 0;
+            self.y = 0;
+            self.state.counter = 0;
+            self.nz(0);
+        }
+        self.phase = self.after_request();
+    }
     fn advance_frame(&mut self) {
         #[cfg(test)]
         let native_delay = !self.comparing_reference;
@@ -886,11 +953,11 @@ impl Game {
             }
             #[cfg(test)]
             if self.comparing_reference && p == SaveJump {
-                self.keys_changed = true;
+                self.pending_saves.keys = true;
             }
             // Publish only after the entire name has been copied.
             if p == CommitScore {
-                self.scores_changed = true;
+                self.pending_saves.scores = true;
             }
 
             #[cfg(test)]
@@ -925,23 +992,7 @@ impl Game {
                 // Sound interrupts
                 // extend this to 172 ms in the 3 and 20 unit reference waits.
                 Delay => {
-                    // Active sound envelopes extend the wait.
-                    let Request::DelayFor(units) = self.operation() else {
-                        unreachable!()
-                    };
-                    self.delay_for(units, self.cycles - start);
-                    #[cfg(test)]
-                    {
-                        self.x = 0;
-                        self.y = 0;
-                    }
-                    #[cfg(test)]
-                    {
-                        self.state.counter = 0;
-                    }
-                    #[cfg(test)]
-                    self.nz(0);
-                    self.phase = self.after_request();
+                    self.handle_delay(start);
                     return;
                 }
                 #[cfg(test)]
@@ -954,54 +1005,10 @@ impl Game {
                     self.after_request()
                 }
                 SystemRequest => {
-                    match self.operation() {
-                        #[cfg(test)]
-                        Request::Clock => {
-                            #[cfg(test)]
-                            {
-                                self.state.clock = 3u16.to_le_bytes();
-                            }
-                        }
-                        Request::Sound(note) => {
-                            match self.admit_sound(frame, wait_ms, note) {
-                                Ok(event) => self.sounds.push(event),
-                                Err(delay) => {
-                                    self.step_ms = delay;
-                                    return;
-                                }
-                            }
-                            self.cycles += 645;
-                        }
-                        Request::Name => {
-                            let Some(name) = self.name.take() else { return };
-
-                            let len = name.len().min(NAME_BYTES);
-                            let bytes = &name.as_bytes()[..len];
-                            #[cfg(not(test))]
-                            {
-                                let prefix = bytes
-                                    .split(|&byte| byte == b'\r')
-                                    .next()
-                                    .unwrap_or_default();
-                                self.accepted_name.len = prefix.len();
-                                self.accepted_name.bytes[..prefix.len()].copy_from_slice(prefix);
-                            }
-                            #[cfg(test)]
-                            {
-                                self.state.entered_name[..len].copy_from_slice(bytes);
-                                self.state.entered_name[len] = 13;
-                            }
-                            #[cfg(test)]
-                            {
-                                self.y = len as u8;
-                                self.c = false;
-                            }
-                        }
-                        #[cfg(test)]
-                        Request::SystemBarrier => {}
-                        _ => unreachable!(),
-                    }
-                    self.after_request()
+                    let Some(next) = self.handle_system_request(frame, wait_ms) else {
+                        return;
+                    };
+                    next
                 }
                 #[cfg(test)]
                 NextKey if self.comparing_reference && self.desktop_keyboard && self.y == 0 => {

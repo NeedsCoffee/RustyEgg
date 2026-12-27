@@ -4,10 +4,10 @@ use bytemuck::Zeroable;
 pub(super) struct GameRng(#[cfg(test)] [u8; 4], #[cfg(not(test))] u32);
 
 impl GameRng {
-    pub(super) fn reset(&mut self) {
+    pub(super) const fn reset(&mut self) {
         self.set(0x7676_7676);
     }
-    fn set(&mut self, seed: u32) {
+    const fn set(&mut self, seed: u32) {
         #[cfg(test)]
         {
             self.0 = seed.to_be_bytes();
@@ -17,7 +17,7 @@ impl GameRng {
             self.0 = seed;
         }
     }
-    pub(super) fn seed(self) -> u32 {
+    pub(super) const fn seed(self) -> u32 {
         #[cfg(test)]
         {
             u32::from_be_bytes(self.0)
@@ -27,10 +27,10 @@ impl GameRng {
             self.0
         }
     }
-    pub(super) fn byte(self) -> u8 {
+    pub(super) const fn byte(self) -> u8 {
         (self.seed() >> 24) as u8
     }
-    pub(super) fn advance(&mut self) -> u8 {
+    pub(super) const fn advance(&mut self) -> u8 {
         // The two feedback taps are bits 6 and 3 of the leading byte.
         let seed = self.seed();
         let feedback = ((seed >> 30) ^ (seed >> 27)) & 1;
