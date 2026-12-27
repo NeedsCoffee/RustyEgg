@@ -5,7 +5,7 @@ use super::{
     scores::find_score, scores::seed_scores, scores::show_scores,
 };
 
-fn check_routine(game: &Game, entry: u16, routine: fn(&mut Game)) {
+fn check_routine<T>(game: &Game, entry: u16, routine: fn(&mut Game) -> T) {
     let mut actual = game.clone();
     let mut expected = game.clone();
     actual.call(0x7ffe);

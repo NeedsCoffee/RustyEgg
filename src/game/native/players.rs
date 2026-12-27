@@ -3,12 +3,12 @@ use super::Game;
 // Each player keeps a score, bonus and list of collected objects between turns.
 
 pub(super) fn init_player(g: &mut Game) {
-    let record = &mut g.state.records[usize::from(g.state.player)];
     let bonus = g.state.level.wrapping_add(1);
+    let record = g.state.active_record_mut();
     record.bonus[0] = bonus.min(9);
     record.bonus[1..].fill(0);
     record.bonus_done = Default::default();
-    record.pickups.fill(0);
+    record.reset_pickups();
     snapshot!(g, c = bonus >= 10);
     g.cycles += 330 + u64::from(bonus >= 10);
     snapshot!(g, x = (g.state.player << 6) + 16, y = 0, a = g.nz(0));
@@ -16,27 +16,18 @@ pub(super) fn init_player(g: &mut Game) {
 
 pub(super) fn load_player(g: &mut Game) {
     let player = g.state.player;
-    g.state.level = g.state.levels[usize::from(player)];
+    g.state.load_turn();
     #[cfg(test)]
     {
         g.state.record = player << 6;
     }
-    let record = &g.state.records[usize::from(player)];
-    g.state.score = record.score;
-    g.state.bonus = record.bonus;
-    g.state.bonus_done = record.bonus_done;
     g.cycles += 276 + 7 * u64::from(player);
     snapshot!(g, c = true, y = 4, x = 255, a = g.nz(13 + 34 * player));
     g.state.score_x = 13 + 34 * player;
 }
 
 pub(super) fn save_player(g: &mut Game) {
-    let player = usize::from(g.state.player);
-    g.state.levels[player] = g.state.level;
-    let record = &mut g.state.records[player];
-    record.score = g.state.score;
-    record.bonus = g.state.bonus;
-    record.bonus_done = g.state.bonus_done;
+    g.state.save_turn();
     g.cycles += 240;
     #[cfg(test)]
     {
@@ -63,24 +54,27 @@ pub(super) fn reset_state(g: &mut Game) {
     g.state.last_hen = if difficulty < 4 { 8 } else { 5 };
     g.state.update_slot = 0;
     g.state.hen_index = 0;
-    g.state.extra_life = 0;
+    g.state.extra_life = Default::default();
     g.state.dead = 0;
     g.state.freeze = 0;
-    g.state.seed.fill(118);
+    g.state.rng.reset();
     snapshot!(g, c = difficulty >= 4, x = difficulty, a = g.nz(118));
     g.cycles += 85 + 4 * u64::from(difficulty != 0) + u64::from(difficulty >= 4);
 }
 
 // The incoming carry affects the test snapshot, but cannot reach bit six.
-pub(super) fn random_byte(g: &mut Game) {
-    let seed = u32::from_be_bytes(g.state.seed);
-    let feedback = (g.state.seed[0] & 72) + 56;
-    snapshot!(g, a = (feedback + u8::from(g.c)) << 2, c = seed >> 31 != 0);
-    let next = (seed << 1) | u32::from((feedback >> 6) & 1);
-    g.state.seed = next.to_be_bytes();
+pub(super) fn random_byte(g: &mut Game) -> u8 {
     #[cfg(test)]
-    g.nz(g.state.seed[0]);
+    {
+        let seed = g.state.rng.seed();
+        let feedback = (g.state.rng.byte() & 72) + 56;
+        snapshot!(g, a = (feedback + u8::from(g.c)) << 2, c = seed >> 31 != 0);
+    }
+    let byte = g.state.rng.advance();
+    #[cfg(test)]
+    g.nz(byte);
     g.cycles += 37;
+    byte
 }
 
 #[cfg(test)]

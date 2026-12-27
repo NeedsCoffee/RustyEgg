@@ -42,7 +42,7 @@ pub(super) fn run_controls(g: &mut Game, phase: Phase) -> Phase {
             #[cfg(test)]
             {
                 g.state.input = 0;
-                g.state.score[0] = 84;
+                g.state.score.digits[0] = 84;
             }
             draw_caption(
                 g,
@@ -269,7 +269,7 @@ fn validate_binding(g: &mut Game) -> Phase {
         g.state.input += 1;
         g.y = g.state.input;
         g.a = g.x;
-        g.state.score[usize::from(g.state.input)] = g.state.index;
+        g.state.score.digits[usize::from(g.state.input)] = g.state.index;
     }
     key_label(g, code);
     #[cfg(test)]

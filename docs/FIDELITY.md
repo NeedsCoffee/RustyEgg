@@ -142,8 +142,13 @@ and `Game::binding` in place of raw offsets.
 [Sprite drawing](../src/game/native/sprite.rs) combines packed bitmap rows with
 the two interleaved pixels of Mode 2. Cycle charges and asset-specific
 read costs preserve the original frame pacing and audio offsets.
-[Player records](../src/game/native/players.rs) retain each player's score,
-bonus and collected items. [Movement](../src/game/native/movement.rs) resumes
+[Player records](../src/game/native/players.rs) retain each player's lives,
+level, score, bonus and collected items. The active turn keeps its own score
+and bonus until the game saves the turn. Ranking entries preserve the eight
+decimal digits and eight name bytes used by existing score files.
+
+The shared random generator advances once per draw, including rejected hen
+directions. Changing that order can affect later movement and demo levels. [Movement](../src/game/native/movement.rs) resumes
 after egg and grain sounds at separate continuations.
 
 The [production integration test](../tests/production_route.rs) uses the

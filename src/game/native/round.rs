@@ -76,9 +76,9 @@ pub(super) fn run_round(g: &mut Game, phase: Phase) -> Phase {
             DeathSound
         }
         LoseLife => {
-            let lives = usize::from(g.state.player);
-            g.state.lives[lives] = g.state.lives[lives].wrapping_sub(1);
-            if g.state.lives[lives] != 0 {
+            let lives = g.state.active_lives_mut();
+            *lives = lives.wrapping_sub(1);
+            if *lives != 0 {
                 g.cycles += 12;
                 return NextPlayer;
             }
@@ -126,7 +126,7 @@ pub(super) fn run_round(g: &mut Game, phase: Phase) -> Phase {
                 g.cycles += 18;
                 return NextPlayer;
             }
-            if g.state.lives[usize::from(next)] == 0 {
+            if g.state.lives(next) == 0 {
                 g.cycles += 26;
                 return NextPlayer;
             }
@@ -153,7 +153,7 @@ pub(super) fn run_round(g: &mut Game, phase: Phase) -> Phase {
 }
 
 pub(super) fn spawn(g: &mut Game) -> Phase {
-    if g.state.lifts != 0 {
+    if g.state.has_lift() {
         g.state.lift_y = [8, 90];
         g.state.second_lift = Default::default();
         g.state.colour = 2;

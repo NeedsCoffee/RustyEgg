@@ -136,11 +136,10 @@ impl Synth {
         }
     }
     fn apply_events(&mut self) {
-        if self.clock.is_multiple_of(5000) {
+        if self.clock.is_multiple_of(SERVICE) {
             self.service();
         }
-        while self.pending.front().is_some_and(|e| e.0 <= self.clock) {
-            let write = self.pending.pop_front().unwrap();
+        while let Some(write) = self.pending.pop_front_if(|e| e.0 <= self.clock) {
             #[cfg(test)]
             self.emitted.push(write);
             self.chip.write(write.1);
@@ -184,8 +183,8 @@ impl Output {
     }
     fn process_events(&mut self) {
         let clock = self.synth.clock;
-        while self.queue.front().is_some_and(|v| v.0 <= clock) {
-            self.synth.enqueue(self.queue.pop_front().unwrap().1);
+        while let Some((_, note)) = self.queue.pop_front_if(|v| v.0 <= clock) {
+            self.synth.enqueue(note);
         }
         self.synth.apply_events();
         // Note deadlines always fall on service boundaries. Only pending
@@ -357,7 +356,7 @@ fn mos_timing() {
         let fields: Vec<_> = row.split(',').collect();
         let end = fields[2].parse::<u64>().unwrap();
         while synth.clock < end + 1600 {
-            if synth.clock.is_multiple_of(5000) {
+            if synth.clock.is_multiple_of(SERVICE) {
                 synth.service();
                 events.extend(synth.pending.iter().map(|(t, b)| (t - 1600, *b)));
                 while let Some((_, b)) = synth.pending.pop_front() {

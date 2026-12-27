@@ -64,7 +64,11 @@ pub(super) struct Hen {
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 pub(super) struct PlayerRecord {
-    pub(super) score: [u8; 8],
+    #[cfg(not(test))]
+    pub(super) lives: u8,
+    #[cfg(not(test))]
+    level: u8,
+    pub(super) score: Score,
     pub(super) bonus: [u8; 3],
     #[cfg(not(test))]
     pub(super) bonus_done: bool,
@@ -72,7 +76,10 @@ pub(super) struct PlayerRecord {
     pub(super) bonus_done: u8,
     #[cfg(test)]
     reserved: [u8; 4],
-    pub(super) pickups: [u8; 32],
+    #[cfg(test)]
+    pickups: [[u8; 16]; 2],
+    #[cfg(not(test))]
+    pickups: [[bool; 16]; 2],
     #[cfg(test)]
     spare: [u8; 16],
 }
@@ -88,9 +95,11 @@ pub(super) struct GameState {
     pub(super) menu_depth: u8,
     pub(super) freeze: u8,
     pub(super) timer: [u8; 3],
+    #[cfg(test)]
     pub(super) lives: [u8; 4],
+    #[cfg(test)]
     pub(super) levels: [u8; 4],
-    pub(super) score: [u8; 8],
+    pub(super) score: Score,
     pub(super) duck_x: u8,
     pub(super) duck_y: u8,
     pub(super) duck_dx: i8,
@@ -109,7 +118,10 @@ pub(super) struct GameState {
     pub(super) bonus_done: bool,
     #[cfg(test)]
     pub(super) bonus_done: u8,
+    #[cfg(test)]
     pub(super) extra_life: u8,
+    #[cfg(not(test))]
+    pub(super) extra_life: bool,
     pub(super) score_x: u8,
     pub(super) x: u8,
     pub(super) y: u8,
@@ -138,7 +150,10 @@ pub(super) struct GameState {
     pub(super) platforms: u8,
     #[cfg(test)]
     pub(super) ladders: u8,
+    #[cfg(test)]
     pub(super) lifts: u8,
+    #[cfg(not(test))]
+    pub(super) lifts: bool,
     #[cfg(test)]
     pub(super) grain_count: u8,
     pub(super) hen_count: u8,
@@ -154,7 +169,7 @@ pub(super) struct GameState {
     pub(super) active_players: u8,
     pub(super) input: u8,
     pub(super) bindings: [u8; 5],
-    pub(super) seed: [u8; 4],
+    pub(super) rng: GameRng,
     #[cfg(test)]
     pub(super) reserved: [u8; 6],
     #[cfg(test)]
@@ -202,11 +217,11 @@ pub(super) struct GameState {
     hen_bytes: [[u8; 5]; 7],
     #[cfg(test)]
     pub(super) gap: [u8; 13],
-    pub(super) rankings: [u8; 160],
+    pub(super) rankings: [Ranking; 10],
     #[cfg(test)]
     pub(super) spare: [u8; 48],
     pub(super) records: [PlayerRecord; 4],
-    pub(super) tiles: [u8; 512],
+    pub(super) tiles: [Tile; 512],
     // Three eight-byte MOS sound blocks are mutable game assets.
     #[cfg(test)]
     level_text: [u8; 1176],
@@ -347,13 +362,268 @@ impl GameState {
         }
     }
 
-    pub(super) fn pickup(&self, grain: bool, index: u8) -> u8 {
-        self.records[usize::from(self.player)].pickups[16 * usize::from(grain) + usize::from(index)]
+    pub(super) fn has_lift(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.lifts != 0
+        }
+        #[cfg(not(test))]
+        {
+            self.lifts
+        }
     }
 
-    pub(super) fn mark_collected(&mut self, grain: bool, index: u8) {
-        let slot = &mut self.records[usize::from(self.player)].pickups
-            [16 * usize::from(grain) + usize::from(index)];
-        *slot = slot.wrapping_sub(1);
+    pub(super) fn request_life(&mut self) {
+        #[cfg(test)]
+        {
+            self.extra_life = self.extra_life.wrapping_add(1);
+        }
+        #[cfg(not(test))]
+        {
+            self.extra_life = true;
+        }
     }
+
+    pub(super) fn take_extra_life(&mut self) -> bool {
+        let pending = std::mem::take(&mut self.extra_life);
+        #[cfg(test)]
+        {
+            pending != 0
+        }
+        #[cfg(not(test))]
+        {
+            pending
+        }
+    }
+
+    pub(super) fn reset_players(&mut self) {
+        #[cfg(test)]
+        {
+            self.lives.fill(5);
+            self.levels.fill(0);
+        }
+        #[cfg(not(test))]
+        for record in &mut self.records {
+            record.lives = 5;
+            record.level = 0;
+        }
+    }
+
+    pub(super) fn lives(&self, player: u8) -> u8 {
+        #[cfg(test)]
+        {
+            self.lives[usize::from(player)]
+        }
+        #[cfg(not(test))]
+        {
+            self.records[usize::from(player)].lives
+        }
+    }
+
+    pub(super) fn active_lives_mut(&mut self) -> &mut u8 {
+        #[cfg(test)]
+        {
+            &mut self.lives[usize::from(self.player)]
+        }
+        #[cfg(not(test))]
+        {
+            &mut self.active_record_mut().lives
+        }
+    }
+
+    pub(super) fn load_turn(&mut self) {
+        #[cfg(test)]
+        {
+            self.level = self.levels[usize::from(self.player)];
+        }
+        #[cfg(not(test))]
+        {
+            self.level = self.active_record().level;
+        }
+        let PlayerRecord {
+            score,
+            bonus,
+            bonus_done,
+            ..
+        } = *self.active_record();
+        (self.score, self.bonus, self.bonus_done) = (score, bonus, bonus_done);
+    }
+
+    pub(super) fn save_turn(&mut self) {
+        #[cfg(test)]
+        {
+            self.levels[usize::from(self.player)] = self.level;
+        }
+        #[cfg(not(test))]
+        {
+            self.active_record_mut().level = self.level;
+        }
+        let record = &mut self.records[usize::from(self.player)];
+        record.score = self.score;
+        record.bonus = self.bonus;
+        record.bonus_done = self.bonus_done;
+    }
+
+    pub(super) fn active_record(&self) -> &PlayerRecord {
+        &self.records[usize::from(self.player)]
+    }
+
+    pub(super) fn active_record_mut(&mut self) -> &mut PlayerRecord {
+        &mut self.records[usize::from(self.player)]
+    }
+
+    pub(super) fn record_death(&mut self) {
+        self.dead = self.dead.wrapping_add(1);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pickup {
+    Egg,
+    Grain,
+}
+
+impl Pickup {
+    pub(super) fn sprite(self) -> u8 {
+        match self {
+            Self::Egg => 3,
+            Self::Grain => 4,
+        }
+    }
+    pub(super) fn colour(self) -> u8 {
+        match self {
+            Self::Egg => 2,
+            Self::Grain => 8,
+        }
+    }
+}
+
+impl PlayerRecord {
+    pub(super) fn reset_pickups(&mut self) {
+        self.pickups = Default::default();
+    }
+    pub(super) fn collected(&self, kind: Pickup, index: u8) -> bool {
+        let flag = self.pickups[kind as usize][usize::from(index)];
+        #[cfg(test)]
+        {
+            flag != 0
+        }
+        #[cfg(not(test))]
+        {
+            flag
+        }
+    }
+    pub(super) fn collect(&mut self, kind: Pickup, index: u8) {
+        let flag = &mut self.pickups[kind as usize][usize::from(index)];
+        #[cfg(test)]
+        {
+            *flag = flag.wrapping_sub(1);
+        }
+        #[cfg(not(test))]
+        {
+            *flag = true;
+        }
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Zeroable, bytemuck::Pod, PartialEq, Eq)]
+pub(super) struct Tile(pub(super) u8);
+
+impl Tile {
+    pub(super) const EMPTY: Self = Self(0);
+    pub(super) const PLATFORM: Self = Self(1);
+    pub(super) fn with_ladder(self) -> Self {
+        Self(2 | u8::from(self != Self::EMPTY))
+    }
+    pub(super) fn platform(self) -> bool {
+        self.0 & 1 != 0
+    }
+    pub(super) fn ladder(self) -> bool {
+        self.0 & 2 != 0
+    }
+    pub(super) fn item(kind: Pickup, index: u8) -> Self {
+        Self(
+            (index << 4)
+                | match kind {
+                    Pickup::Egg => 4,
+                    Pickup::Grain => 8,
+                },
+        )
+    }
+    pub(super) fn pickup(self) -> Option<Pickup> {
+        match self.0 & 12 {
+            0 => None,
+            4 => Some(Pickup::Egg),
+            _ => Some(Pickup::Grain),
+        }
+    }
+    pub(super) fn item_index(self) -> u8 {
+        self.0 >> 4
+    }
+}
+
+#[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
+#[cfg_attr(test, repr(transparent), derive(bytemuck::Pod))]
+pub(super) struct GameRng(#[cfg(test)] [u8; 4], #[cfg(not(test))] u32);
+
+impl GameRng {
+    pub(super) fn reset(&mut self) {
+        self.set(0x7676_7676);
+    }
+    fn set(&mut self, seed: u32) {
+        #[cfg(test)]
+        {
+            self.0 = seed.to_be_bytes();
+        }
+        #[cfg(not(test))]
+        {
+            self.0 = seed;
+        }
+    }
+    pub(super) fn seed(self) -> u32 {
+        #[cfg(test)]
+        {
+            u32::from_be_bytes(self.0)
+        }
+        #[cfg(not(test))]
+        {
+            self.0
+        }
+    }
+    pub(super) fn byte(self) -> u8 {
+        (self.seed() >> 24) as u8
+    }
+    pub(super) fn advance(&mut self) -> u8 {
+        // The two feedback taps are bits 6 and 3 of the leading byte.
+        let seed = self.seed();
+        let feedback = ((seed >> 30) ^ (seed >> 27)) & 1;
+        self.set((seed << 1) | feedback);
+        self.byte()
+    }
+}
+
+// The on-disk ranking format stores eight decimal digits followed by eight name bytes.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Zeroable, bytemuck::Pod, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Score {
+    pub(super) digits: [u8; 8],
+}
+
+impl Score {
+    pub(super) fn add_digit(&mut self, place: usize, points: u8) -> (u8, u8, bool) {
+        let old = self.digits[place];
+        let sum = old.wrapping_add(points);
+        let carry = sum >= 10;
+        let digit = if carry { sum - 10 } else { sum };
+        self.digits[place] = digit;
+        (old, digit, carry)
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Zeroable, bytemuck::Pod, PartialEq, Eq)]
+pub(super) struct Ranking {
+    pub(super) score: Score,
+    pub(super) name: [u8; 8],
 }

@@ -61,3 +61,16 @@ pub(super) fn score_comparison(equal_digits: usize, qualifies: bool) -> u64 {
     };
     59 + 20 * equal_digits as u64 + finish
 }
+
+pub(super) fn score_digit(place: u8, carry: bool) -> u64 {
+    29 + 4 * u64::from(place == 3) + 9 * u64::from(carry)
+}
+
+pub(super) fn direction_probe(direction: Direction, accessible: bool) -> u64 {
+    match (direction, accessible) {
+        (Direction::Left, true) => 3,
+        (_, true) => 8,
+        (Direction::Right, false) => 2,
+        (_, false) => 1,
+    }
+}

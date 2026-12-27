@@ -8,6 +8,7 @@ use super::scores::draw_digit;
 use super::select_sprite;
 use super::sprite::xor_sprite;
 use super::timing;
+use super::{Pickup, Tile};
 
 // A descending player can contact the platform one row above
 // the foot probe. The two sides have different edge and subpixel limits.
@@ -82,7 +83,7 @@ pub(super) fn check_platform(g: &mut Game) -> bool {
         g.nz(g.a.wrapping_sub(1));
         g.c = g.a == 1;
     }
-    if tile == 1 {
+    if tile == Tile::PLATFORM {
         g.cycles += 1;
         return true;
     }
@@ -106,34 +107,34 @@ pub(super) fn check_platform(g: &mut Game) -> bool {
         g.c = g.a == 1;
     }
     g.cycles += 17
-        + if tile == 1 {
+        + if tile == Tile::PLATFORM {
             1
         } else if left {
             3
         } else {
             0
         };
-    tile == 1
+    tile == Tile::PLATFORM
 }
 
-pub(super) fn erase_pickup(g: &mut Game, grain: bool, x: u8, y: u8) {
+pub(super) fn erase_pickup(g: &mut Game, kind: Pickup, x: u8, y: u8) {
     #[cfg(test)]
-    let address = if grain { 8983 } else { 8964 };
+    let address = if kind == Pickup::Grain { 8983 } else { 8964 };
 
     #[cfg(test)]
     {
         g.push(x);
         g.a = 0;
     }
-    traced!(address, store_tile(g, x, y, 0));
-    g.state.colour = if grain { 8 } else { 2 };
+    traced!(address, store_tile(g, x, y, Tile::EMPTY));
+    g.state.colour = kind.colour();
     #[cfg(test)]
     {
         g.pop();
         g.x = x;
-        g.a = if grain { 4 } else { 3 };
+        g.a = kind.sprite();
     }
-    traced!(address + 11, draw_tile(g, x, y, if grain { 4 } else { 3 }));
+    traced!(address + 11, draw_tile(g, x, y, kind.sprite()));
     g.cycles += 38;
 }
 pub(super) fn draw_player(g: &mut Game) {
@@ -191,7 +192,7 @@ pub(super) fn draw_hen(g: &mut Game, index: usize) {
 pub(super) fn animate_lift(g: &mut Game) {
     snapshot!(g, a = g.nz(g.state.lifts));
     g.cycles += 11;
-    if g.state.lifts == 0 {
+    if !g.state.has_lift() {
         g.cycles += 1;
         return;
     }
@@ -221,19 +222,19 @@ pub(super) fn animate_lift(g: &mut Game) {
     g.cycles += 98 + if second { 12 } else { 8 } + if y == 224 { 5 } else { 1 };
 }
 
-fn read_tile(g: &mut Game, x: u8, y: u8) -> u8 {
+fn read_tile(g: &mut Game, x: u8, y: u8) -> Tile {
     if y >= 25 || x >= 20 {
         g.cycles += if y >= 25 { 13 } else { 17 };
         snapshot!(g, c = true, a = g.nz(0));
-        return 0;
+        return Tile::EMPTY;
     }
     let index = traced!(9170, tile_index(g, x, y));
     g.cycles += 26 + u64::from(index >= 256);
     let tile = g.state.tiles[index];
-    snapshot!(g, a = g.nz(tile));
+    snapshot!(g, a = g.nz(tile.0));
     tile
 }
-pub(super) fn store_tile(g: &mut Game, x: u8, y: u8, tile: u8) {
+pub(super) fn store_tile(g: &mut Game, x: u8, y: u8, tile: Tile) {
     let index = traced!(9186, tile_index(g, x, y));
     g.cycles += 19 + u64::from(index >= 256);
     g.state.tiles[index] = tile;
@@ -357,20 +358,79 @@ fn move_duck(g: &mut Game) {
     g.cycles += 56;
 }
 
-pub(super) fn probe(g: &mut Game, #[cfg(test)] call: u16, x: u8, y: u8) -> u8 {
+pub(super) fn probe(g: &mut Game, #[cfg(test)] call: u16, x: u8, y: u8) -> Tile {
     snapshot!(g, x = x, y = y);
     traced!(call, read_tile(g, x, y))
 }
 
-fn unique_direction(g: &mut Game, #[cfg(test)] _call: u16, mask: u8) -> bool {
+#[derive(Clone, Copy, Default)]
+struct Directions(u8);
+
+impl Directions {
+    fn insert(&mut self, direction: Direction) {
+        self.0 |= direction as u8;
+    }
+    fn remove(&mut self, direction: Direction) {
+        self.0 &= !(direction as u8);
+    }
+    fn sample(self, byte: u8) -> Self {
+        Self(self.0 & byte)
+    }
+}
+
+fn unique_direction(g: &mut Game, #[cfg(test)] _call: u16, mask: Directions) -> bool {
     #[cfg(test)]
     {
         g.call(_call);
         g.sp = g.sp.wrapping_add(2);
     }
-    g.cycles += timing::direction_scan(mask);
+    g.cycles += timing::direction_scan(mask.0);
     snapshot!(g, c = true);
-    mask.is_power_of_two()
+    mask.0.is_power_of_two()
+}
+
+fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -> Direction {
+    if unique_direction(
+        g,
+        #[cfg(test)]
+        9516,
+        options,
+    ) {
+        g.cycles += 14;
+        return Direction::from_bit(options.0);
+    }
+    // At a junction the hen may turn, but cannot double back.
+    options.remove(current.opposite());
+    g.cycles += if current.horizontal() { 33 } else { 31 };
+    if unique_direction(
+        g,
+        #[cfg(test)]
+        9553,
+        options,
+    ) {
+        g.cycles += 14;
+        return Direction::from_bit(options.0);
+    }
+    #[cfg(test)]
+    {
+        g.state.work[3] = options.0;
+    }
+    g.cycles += 7;
+    // Rejected draws still advance the shared random sequence.
+    loop {
+        let choice = options.sample(traced!(9574, random_byte(g)));
+        g.cycles += 25;
+        if unique_direction(
+            g,
+            #[cfg(test)]
+            9583,
+            choice,
+        ) {
+            g.cycles += 11;
+            return Direction::from_bit(choice.0);
+        }
+        g.cycles += 1;
+    }
 }
 
 fn choose_direction(g: &mut Game, i: usize) {
@@ -381,14 +441,14 @@ fn choose_direction(g: &mut Game, i: usize) {
         g.state.work[0] = x;
         g.state.work[1] = y;
     }
-    let mut mask = 0;
-    for (dx, dy, tile, direction, hit, miss) in [
-        (-1, -1, 1, Direction::Left, 3, 1),
-        (1, -1, 1, Direction::Right, 8, 2),
-        (0, -1, 2, Direction::Down, 8, 1),
-        (0, 2, 2, Direction::Up, 8, 1),
+    let mut mask = Directions::default();
+    for (dx, dy, direction) in [
+        (-1, -1, Direction::Left),
+        (1, -1, Direction::Right),
+        (0, -1, Direction::Down),
+        (0, 2, Direction::Up),
     ] {
-        if probe(
+        let tile = probe(
             g,
             #[cfg(test)]
             match direction as u8 {
@@ -399,63 +459,23 @@ fn choose_direction(g: &mut Game, i: usize) {
             },
             x.wrapping_add_signed(dx),
             y.wrapping_add_signed(dy),
-        ) & tile
-            != 0
-        {
-            mask |= direction as u8;
-            g.cycles += hit;
+        );
+        let accessible = if direction.horizontal() {
+            tile.platform()
         } else {
-            g.cycles += miss;
+            tile.ladder()
+        };
+        if accessible {
+            mask.insert(direction);
         }
+        g.cycles += timing::direction_probe(direction, accessible);
     }
     g.cycles += 107;
-    if unique_direction(
-        g,
-        #[cfg(test)]
-        9516,
-        mask,
-    ) {
-        g.cycles += 14;
-    } else {
-        // At a junction the hen may turn, but cannot double back.
-        mask &= !(hen.direction.opposite() as u8);
-        g.cycles += if hen.direction.horizontal() { 33 } else { 31 };
-        if unique_direction(
-            g,
-            #[cfg(test)]
-            9553,
-            mask,
-        ) {
-            g.cycles += 14;
-        } else {
-            #[cfg(test)]
-            {
-                g.state.work[3] = mask;
-            }
-            g.cycles += 7;
-            loop {
-                traced!(9574, random_byte(g));
-                let choice = g.state.seed[0] & mask;
-                g.cycles += 25;
-                if unique_direction(
-                    g,
-                    #[cfg(test)]
-                    9583,
-                    choice,
-                ) {
-                    mask = choice;
-                    g.cycles += 11;
-                    break;
-                }
-                g.cycles += 1;
-            }
-        }
-    }
+    let direction = select_direction(g, mask, hen.direction);
     #[cfg(test)]
     {
-        g.state.work[2] = mask;
+        g.state.work[2] = direction as u8;
     }
-    let direction = Direction::from_bit(mask);
     g.state.set_hen(i, Hen { direction, ..hen });
     g.cycles += 11;
     if !direction.horizontal() {
@@ -481,7 +501,7 @@ fn choose_direction(g: &mut Game, i: usize) {
             y,
         )
     };
-    if tile & 8 != 0 {
+    if tile.pickup() == Some(Pickup::Grain) {
         g.state.set_hen(
             i,
             Hen {
@@ -532,12 +552,14 @@ fn move_hen(g: &mut Game, i: usize) {
             );
             #[cfg(test)]
             {
-                g.state.value = cell;
+                g.state.value = cell.0;
             }
-            if cell & 8 != 0 {
-                g.state.mark_collected(true, cell >> 4);
+            if cell.pickup() == Some(Pickup::Grain) {
+                g.state
+                    .active_record_mut()
+                    .collect(Pickup::Grain, cell.item_index());
                 snapshot!(g, x = x, y = y);
-                traced!(9710, erase_pickup(g, true, x, y));
+                traced!(9710, erase_pickup(g, Pickup::Grain, x, y));
                 g.cycles += 37;
             } else {
                 g.cycles += 1;
@@ -647,7 +669,7 @@ fn advance_clock(g: &mut Game) {
     }
     g.cycles += 1;
     if countdown(g, false) {
-        g.state.dead = g.state.dead.wrapping_add(1);
+        g.state.record_death();
         #[cfg(test)]
         g.nz(g.state.dead);
         g.cycles += 11;
@@ -706,7 +728,7 @@ pub(super) fn collisions(g: &mut Game) {
             let dy = super::probe_height(hen.y, 1).wrapping_sub(g.state.y) as i8;
             g.cycles += 19;
             if (-14..=14).contains(&dy) {
-                g.state.dead = g.state.dead.wrapping_add(1);
+                g.state.record_death();
                 g.cycles += 5;
             } else {
                 g.cycles += 1;
@@ -745,7 +767,7 @@ pub(super) fn collisions(g: &mut Game) {
             return;
         }
     }
-    g.state.dead = g.state.dead.wrapping_add(1);
+    g.state.record_death();
     #[cfg(test)]
     g.nz(g.state.dead);
     g.cycles += 5;

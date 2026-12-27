@@ -9,6 +9,7 @@ use super::players::{init_player, load_player, reset_state};
 use super::scores::draw_digit;
 use super::select_sprite;
 use super::sprite::xor_sprite;
+use super::{Pickup, Tile};
 
 pub(super) fn draw_level(g: &mut Game) {
     g.emit(
@@ -24,14 +25,21 @@ pub(super) fn draw_level(g: &mut Game) {
     }
     g.cycles += layout.read_surcharge;
     g.state.hen_count = layout.hen_count;
-    g.state.lifts = u8::from(layout.lift.is_some());
+    #[cfg(not(test))]
+    {
+        g.state.lifts = layout.lift.is_some();
+    }
+    #[cfg(test)]
+    {
+        g.state.lifts = u8::from(layout.lift.is_some());
+    }
     #[cfg(test)]
     {
         g.state.platforms = layout.platforms.len() as u8;
         g.state.ladders = layout.ladders.len() as u8;
         g.state.grain_count = layout.grain.len() as u8;
     }
-    g.state.tiles.fill(0);
+    g.state.tiles.fill(Tile::EMPTY);
     g.cycles += 3944;
     for ladder in [false, true] {
         g.state.colour = if ladder { 8 } else { 10 };
@@ -54,11 +62,11 @@ pub(super) fn draw_level(g: &mut Game) {
                         y,
                     );
                     g.cycles += 42;
-                    if cell != 0 {
+                    if cell != Tile::EMPTY {
                         // Erase the platform under a ladder before drawing it.
                         g.state.colour = 10;
                         snapshot!(g, x = x);
-                        traced!(7127, draw_tile(g, x, y, cell));
+                        traced!(7127, draw_tile(g, x, y, cell.0));
                         g.state.colour = 8;
                         snapshot!(g, a = 1);
                         g.cycles += 21;
@@ -71,11 +79,11 @@ pub(super) fn draw_level(g: &mut Game) {
                         g.x = x;
                         g.y = y;
                     }
-                    traced!(7142, store_tile(g, x, y, 2 | u8::from(cell != 0)));
+                    traced!(7142, store_tile(g, x, y, cell.with_ladder()));
                     snapshot!(g, a = 2, y = y);
                 } else {
                     snapshot!(g, a = 1);
-                    traced!(7064, store_tile(g, x, y, 1));
+                    traced!(7064, store_tile(g, x, y, Tile::PLATFORM));
                     g.cycles += 23;
                 }
                 snapshot!(g, x = x);
@@ -104,14 +112,17 @@ pub(super) fn draw_level(g: &mut Game) {
     }
     g.state.eggs = 0;
     g.cycles += 19;
-    for grain in [false, true] {
+    for kind in [Pickup::Egg, Pickup::Grain] {
+        let grain = kind == Pickup::Grain;
         #[cfg(test)]
         let call = if grain { 7296 } else { 7227 };
-        let (items, colour, sprite) = if grain {
-            (layout.grain, 8, 4)
+        let items = if grain {
+            layout.grain
         } else {
-            (layout.eggs.as_slice(), 2, 3)
+            layout.eggs.as_slice()
         };
+        let colour = kind.colour();
+        let sprite = kind.sprite();
         let count = items.len() as u8;
         g.state.colour = colour;
         for (item, &[x, y]) in items.iter().enumerate() {
@@ -122,15 +133,13 @@ pub(super) fn draw_level(g: &mut Game) {
                 g.state.work[1] = y;
             }
             g.cycles += 52 + u64::from(grain) + u64::from(i + 1 < count);
-            if g.state.pickup(grain, i) != 0 {
+            if g.state.active_record().collected(kind, i) {
                 g.cycles += 1;
                 continue;
             }
-            snapshot!(g, x = x, y = y, a = (i << 4) | if grain { 8 } else { 4 });
-            traced!(
-                if grain { 7296 } else { 7227 },
-                store_tile(g, x, y, (i << 4) | if grain { 8 } else { 4 })
-            );
+            let tile = Tile::item(kind, i);
+            snapshot!(g, x = x, y = y, a = tile.0);
+            traced!(if grain { 7296 } else { 7227 }, store_tile(g, x, y, tile));
             snapshot!(g, x = x, y = y, a = sprite);
             traced!(call + 9, draw_tile(g, x, y, sprite));
             g.cycles += 39;
@@ -349,7 +358,7 @@ fn player_panel(g: &mut Game, player: u8) {
             g,
             x = start + 1 + 5 * i,
             y = 247,
-            a = g.state.records[usize::from(player)].score[usize::from(i + 2)]
+            a = g.state.records[usize::from(player)].score.digits[usize::from(i + 2)]
         );
         traced!(
             7713,
@@ -357,7 +366,7 @@ fn player_panel(g: &mut Game, player: u8) {
                 g,
                 start + 1 + 5 * i,
                 247,
-                g.state.records[usize::from(player)].score[usize::from(i + 2)],
+                g.state.records[usize::from(player)].score.digits[usize::from(i + 2)],
             )
         );
     }
@@ -369,7 +378,7 @@ fn player_panel(g: &mut Game, player: u8) {
     }
     g.state.colour = 32;
     snapshot!(g, x = player);
-    let lives = g.state.lives[usize::from(player)];
+    let lives = g.state.lives(player);
     snapshot!(g, a = g.nz(lives));
     g.cycles += 317 + 7 * u64::from(player + 1);
     if lives == 0 {
@@ -398,8 +407,7 @@ fn player_panel(g: &mut Game, player: u8) {
 }
 
 pub(super) fn initialise_players(g: &mut Game) {
-    g.state.lives.fill(5);
-    g.state.levels.fill(0);
+    g.state.reset_players();
     #[cfg(test)]
     {
         g.state.index = 255;
@@ -407,7 +415,7 @@ pub(super) fn initialise_players(g: &mut Game) {
     g.state.level = 0;
     for player in (0..4).rev() {
         g.state.player = player;
-        g.state.records[usize::from(player)].score.fill(0);
+        g.state.records[usize::from(player)].score.digits.fill(0);
         traced!(11318, init_player(g));
     }
     traced!(11325, load_player(g));
@@ -474,17 +482,16 @@ fn title_sprite(g: &mut Game, x: u8, y: u8, sprite: u8) {
 }
 pub(super) fn award_life(g: &mut Game) {
     snapshot!(g, a = g.nz(g.state.extra_life));
-    if g.state.extra_life == 0 {
+    if !g.state.take_extra_life() {
         g.cycles += 11;
         return;
     }
-    g.state.extra_life = 0;
     traced!(12126, draw_life(g));
     snapshot!(g, x = g.state.player);
-    let slot = usize::from(g.state.player);
-    g.state.lives[slot] = g.state.lives[slot].wrapping_add(1);
+    let lives = g.state.active_lives_mut();
+    *lives = lives.wrapping_add(1);
     #[cfg(test)]
-    g.nz(g.state.lives[slot]);
+    g.nz(g.state.lives(g.state.player));
     g.cycles += 32;
 }
 pub(super) fn draw_life(g: &mut Game) {
@@ -495,7 +502,7 @@ pub(super) fn draw_life(g: &mut Game) {
         a = g.state.lives[usize::from(g.x)],
         c = g.a >= 9
     );
-    let lives = g.state.lives[usize::from(g.state.player)];
+    let lives = g.state.lives(g.state.player);
     if lives >= 9 {
         #[cfg(test)]
         g.nz(g.a.wrapping_sub(9));

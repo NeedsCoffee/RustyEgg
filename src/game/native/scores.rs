@@ -15,24 +15,17 @@ pub(super) fn add_score(g: &mut Game, mut place: u8, mut points: u8) {
     loop {
         let slot = usize::from(place);
         g.state.colour = 8;
-        snapshot!(g, y = g.state.score[slot]);
-        let old = g.state.score[slot];
-        let sum = old.wrapping_add(points);
+        snapshot!(g, y = g.state.score.digits[slot]);
+        let (old, digit, carry) = g.state.score.add_digit(slot, points);
         if place == 3 {
-            g.state.extra_life = g.state.extra_life.wrapping_add(1);
-            g.cycles += 24;
-        } else {
-            g.cycles += 20;
+            g.state.request_life();
         }
-        snapshot!(g, c = sum >= 10, a = if g.c { sum - 10 } else { sum });
-        let digit = if sum >= 10 { sum - 10 } else { sum };
-        g.state.score[slot] = digit;
-        if sum < 10 {
-            g.cycles += 9;
+        snapshot!(g, c = carry, a = digit);
+        g.cycles += super::timing::score_digit(place, carry);
+        if !carry {
             score_digit(g, place, old, digit);
             return;
         }
-        g.cycles += 18;
         traced!(6863, score_digit(g, place, old, digit));
         points = 1;
         snapshot!(g, a = 1, x = g.nz(place.wrapping_sub(1)));
@@ -86,10 +79,10 @@ pub(super) fn draw_digit(g: &mut Game, x: u8, y: u8, digit: u8) {
 #[cfg(test)]
 pub(super) const SCORES: usize = 0x430;
 pub(super) fn seed_scores(g: &mut Game) {
-    for entry in g.state.rankings.as_chunks_mut::<16>().0 {
-        entry[..8].fill(0);
-        entry[4] = 1;
-        entry[8..].copy_from_slice(b"A&F     ");
+    for entry in &mut g.state.rankings {
+        entry.score.digits.fill(0);
+        entry.score.digits[4] = 1;
+        entry.name = *b"A&F     ";
     }
     snapshot!(g, x = 1);
     #[cfg(test)]
@@ -106,7 +99,7 @@ pub(super) fn seed_scores(g: &mut Game) {
 pub(super) fn find_score(g: &mut Game) -> Option<u8> {
     g.cycles += 5;
     let score = g.state.score;
-    for index in 0..g.state.rankings.as_chunks::<16>().0.len() {
+    for index in 0..g.state.rankings.len() {
         let rank = index as u8 + 1;
         #[cfg(test)]
         {
@@ -114,14 +107,15 @@ pub(super) fn find_score(g: &mut Game) -> Option<u8> {
             g.x = rank;
             g.invoke(10195, |g| trace_score_row(g, rank));
         }
-        let row = &g.state.rankings.as_chunks::<16>().0[index];
-        let previous = &row[..score.len()];
+        let row = &g.state.rankings[index];
+        let previous = &row.score.digits;
         let equal = score
+            .digits
             .iter()
             .zip(previous)
             .take_while(|(a, b)| a == b)
             .count();
-        let qualifies = score.as_slice() > previous;
+        let qualifies = score > row.score;
         g.cycles += super::timing::score_comparison(equal, qualifies);
         if qualifies {
             traced!(10223, insert_score(g, rank));
@@ -151,11 +145,11 @@ fn insert_score(g: &mut Game, rank: u8) {
         let start = SCORES + index * 16;
         g.state.copy_within(start..start + 16, 48);
     }
-    let rows = g.state.rankings.as_chunks_mut::<16>().0;
+    let rows = &mut g.state.rankings;
     let last = rows.len() - 1;
     rows.copy_within(index..last, index + 1);
-    rows[index][..8].copy_from_slice(&g.state.score);
-    rows[index][8..].fill(b' ');
+    rows[index].score = g.state.score;
+    rows[index].name.fill(b' ');
     #[cfg(test)]
     {
         g.state.work[0] = rank - 1;
@@ -199,10 +193,10 @@ pub(super) fn show_scores(g: &mut Game) {
         #[cfg(test)]
         g.invoke(10355, |g| trace_score_row(g, rank));
         g.cycles += 48;
-        let row = g.state.rankings.as_chunks::<16>().0[usize::from(rank - 1)];
+        let row = g.state.rankings[usize::from(rank - 1)];
         g.cycles += 55 + if tens { 7 } else { 1 };
         let mut printed = 0;
-        for &digit in &row[..8] {
+        for &digit in &row.score.digits {
             if digit == 0 {
                 snapshot!(g, x = printed);
             }
@@ -232,7 +226,7 @@ pub(super) fn show_scores(g: &mut Game) {
             10390,
             32,
         );
-        for &byte in &row[8..] {
+        for &byte in &row.name {
             g.emit(
                 #[cfg(test)]
                 10395,
@@ -318,8 +312,8 @@ pub(super) fn score_entry(g: &mut Game, phase: Phase) -> Phase {
                 .iter()
                 .position(|&byte| byte == 13)
                 .unwrap_or(name.len());
-            let row = &mut g.state.rankings.as_chunks_mut::<16>().0[usize::from(rank - 1)];
-            row[8..8 + len].copy_from_slice(&name[..len]);
+            let row = &mut g.state.rankings[usize::from(rank - 1)];
+            row.name[..len].copy_from_slice(&name[..len]);
             g.cycles += 59 + 21 * len as u64 + if len < 8 { 9 } else { 0 } - u64::from(len == 8);
             #[cfg(test)]
             {

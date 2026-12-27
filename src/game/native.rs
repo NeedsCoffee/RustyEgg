@@ -6,7 +6,7 @@ use super::phase::Phase::{self, *};
 use super::{
     Game, Note, Request,
     assets::{Caption, DEATH_NOTES, LAYOUTS, PALETTE, SPRITES, Sprite},
-    state::{Action, Direction, Hen},
+    state::{Action, Direction, Hen, Pickup, Tile},
 };
 // Omit register expressions entirely from production, including reads
 // of registers that exist only in the reference build.
@@ -122,7 +122,14 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
             g.transition(next, 6)
         }
         ReadClock => run_frame(g, phase),
-        CollectEgg | CollectGrain => collect(g, phase == CollectGrain),
+        CollectEgg | CollectGrain => collect(
+            g,
+            if phase == CollectGrain {
+                Pickup::Grain
+            } else {
+                Pickup::Egg
+            },
+        ),
         RankScore | FlushKeys | DisableEscape | ReadName | CopyName => score_entry(g, phase),
         AnnouncePlayer | Ready | StartLevel | ClearEscape | ClearGameOver => run_round(g, phase),
         Input | Move | PlayFootstep | UpdateActors | CheckDeath | CheckLevel => run_frame(g, phase),

@@ -6,6 +6,7 @@ use super::Request;
 use super::actors::{check_platform, draw_player, erase_pickup, probe};
 use super::scores::add_score;
 use super::timing;
+use super::{Pickup, Tile};
 
 const RIGHT: u8 = 1;
 const LEFT: u8 = 2;
@@ -62,7 +63,7 @@ fn face_travel(g: &mut Game) {
     }
 }
 
-fn player_tile(g: &mut Game, #[cfg(test)] call: u16, dy: i8) -> u8 {
+fn player_tile(g: &mut Game, #[cfg(test)] call: u16, dy: i8) -> Tile {
     probe(
         g,
         #[cfg(test)]
@@ -87,8 +88,8 @@ fn walk(g: &mut Game) {
             #[cfg(test)]
             7880,
             -1,
-        ) & 2
-            != 0;
+        )
+        .ladder();
         g.cycles += u64::from(!found);
         found
     } else {
@@ -97,8 +98,8 @@ fn walk(g: &mut Game) {
             #[cfg(test)]
             7866,
             2,
-        ) & 2
-            != 0;
+        )
+        .ladder();
         g.cycles += 32 + if found { 3 } else { 1 };
         found
     };
@@ -111,14 +112,14 @@ fn walk(g: &mut Game) {
         let offset = g.state.offset_x.wrapping_add_signed(g.state.dx);
         let (x, crossings) = shifted_tile(g.state.tile_x, offset);
         g.cycles += 41 + crossings;
-        if probe(
+        if !probe(
             g,
             #[cfg(test)]
             7922,
             x,
             g.state.tile_y.wrapping_sub(1),
-        ) & 1
-            == 0
+        )
+        .platform()
         {
             let right = offset & 7 < 4;
             g.state.drift = if right { 1 } else { -1 };
@@ -159,8 +160,8 @@ fn climb(g: &mut Game) {
             #[cfg(test)]
             7994,
             -1,
-        ) & 1
-            != 0
+        )
+        .platform()
         {
             g.state.dy = 0;
             g.state.set_action(Action::Walk);
@@ -198,7 +199,7 @@ fn climb(g: &mut Game) {
             2,
         )
     };
-    if tile & 2 == 0 {
+    if !tile.ladder() {
         g.state.dy = 0;
         g.cycles += if down { 3 } else { 6 };
     } else {
@@ -220,25 +221,25 @@ fn grab_ladder(g: &mut Game, vertical_input: i8) -> bool {
     let down = vertical_input < 0;
     if down {
         g.cycles += 19;
-        if player_tile(
+        if !player_tile(
             g,
             #[cfg(test)]
             8179,
             0,
-        ) & 2
-            == 0
+        )
+        .ladder()
         {
             g.cycles += 2;
             return false;
         }
         g.cycles += 18;
-        if player_tile(
+        if !player_tile(
             g,
             #[cfg(test)]
             8191,
             1,
-        ) & 2
-            == 0
+        )
+        .ladder()
         {
             g.cycles += 1;
             return false;
@@ -250,20 +251,20 @@ fn grab_ladder(g: &mut Game, vertical_input: i8) -> bool {
             #[cfg(test)]
             8131,
             1,
-        ) & 2
-            != 0
+        )
+        .ladder()
         {
             g.cycles += 1;
         } else {
             let high = g.state.offset_y >= 4;
             g.cycles += 25 + if high { 2 } else { 1 };
-            if player_tile(
+            if !player_tile(
                 g,
                 #[cfg(test)]
                 8150,
                 1 + i8::from(high),
-            ) & 2
-                == 0
+            )
+            .ladder()
             {
                 g.cycles += 2;
                 return false;
@@ -318,7 +319,7 @@ fn land(g: &mut Game, jumping: bool) {
             0,
         )
     };
-    if floor & 1 == 0 {
+    if !floor.platform() {
         g.cycles += 1;
         return;
     }
@@ -344,7 +345,7 @@ fn over_lift(g: &mut Game, jumping: bool) -> bool {
 }
 fn board_lift(g: &mut Game) -> bool {
     g.cycles += 5;
-    if g.state.lifts == 0 {
+    if !g.state.has_lift() {
         g.cycles += 1;
         return false;
     }
@@ -451,7 +452,7 @@ fn ride(g: &mut Game) {
         8556,
     );
     if g.state.y >= 220 {
-        g.state.dead = g.state.dead.wrapping_add(1);
+        g.state.record_death();
         g.cycles += 5;
     } else {
         g.cycles += 1;
@@ -523,15 +524,15 @@ fn check_pickup(g: &mut Game) -> Phase {
     );
     #[cfg(test)]
     {
-        g.state.index = cell;
+        g.state.index = cell.0;
     }
     g.cycles += 31;
-    if cell & 12 == 0 {
+    let Some(kind) = cell.pickup() else {
         snapshot!(g, a = g.nz(0));
         g.cycles += 7;
         return g.transition(PlayFootstep, 0);
-    }
-    let grain = cell & 8 != 0;
+    };
+    let grain = kind == Pickup::Grain;
     if !grain {
         g.state.eggs = g.state.eggs.wrapping_sub(1);
     }
@@ -556,21 +557,21 @@ fn check_pickup(g: &mut Game) -> Phase {
     )
 }
 
-pub(super) fn collect(g: &mut Game, grain: bool) -> Phase {
+pub(super) fn collect(g: &mut Game, kind: Pickup) -> Phase {
     let y = g.state.tile_y.wrapping_add(u8::from(g.state.offset_y >= 4));
     let cell = g.state.tiles[usize::from(y) * 20 + usize::from(g.state.tile_x)];
-    g.state.mark_collected(grain, cell >> 4);
+    g.state.active_record_mut().collect(kind, cell.item_index());
     snapshot!(g, x = g.state.tile_x, y = g.state.value);
     g.cycles += 37;
-    if grain {
-        traced!(8809, erase_pickup(g, true, g.state.tile_x, y));
+    if kind == Pickup::Grain {
+        traced!(8809, erase_pickup(g, kind, g.state.tile_x, y));
         snapshot!(g, a = 5, x = 6);
         traced!(8816, add_score(g, 6, 5));
         snapshot!(g, a = g.nz(20));
         g.state.freeze = 20;
         g.cycles += 21;
     } else {
-        traced!(8754, erase_pickup(g, false, g.state.tile_x, y));
+        traced!(8754, erase_pickup(g, kind, g.state.tile_x, y));
         let points = g.state.level / 4 + 1;
         snapshot!(g, a = points.min(10), x = 5);
         traced!(8772, add_score(g, 5, points.min(10)));

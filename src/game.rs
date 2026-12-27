@@ -242,14 +242,17 @@ impl Game {
     pub fn player_progress_mut(&mut self) -> PlayerProgress<'_> {
         let state = &mut *self.state;
         PlayerProgress {
+            #[cfg(test)]
             lives: &mut state.lives[usize::from(state.player)],
-            score: &mut state.score,
+            #[cfg(not(test))]
+            lives: &mut state.records[usize::from(state.player)].lives,
+            score: &mut state.score.digits,
             dead: &mut state.dead,
         }
     }
 
     pub fn rankings(&self) -> &HighScores {
-        &self.state.rankings
+        bytemuck::cast_ref(&self.state.rankings)
     }
 
     pub fn screen(&self) -> &[u8; 20480] {
@@ -359,7 +362,7 @@ impl Game {
         self.initial_scores = Some(scores);
     }
     pub fn take_completed_scores(&mut self) -> Option<&HighScores> {
-        std::mem::take(&mut self.scores_changed).then_some(&self.state.rankings)
+        std::mem::take(&mut self.scores_changed).then_some(bytemuck::cast_ref(&self.state.rankings))
     }
     pub fn entering_name(&self) -> bool {
         matches!(self.request, Request::Name)
@@ -841,10 +844,17 @@ impl Game {
         } else if playing
             && add_life
             && !self.add_life_held
-            && self.state.lives[usize::from(self.state.player)] < u8::MAX
+            && self.state.lives(self.state.player) < u8::MAX
         {
             self.used_shortcut[usize::from(self.state.player)] = true;
-            self.state.extra_life = 1;
+            #[cfg(test)]
+            {
+                self.state.extra_life = 1;
+            }
+            #[cfg(not(test))]
+            {
+                self.state.extra_life = true;
+            }
         }
         self.level_skip_held = skip;
         self.add_life_held = add_life;
@@ -870,7 +880,7 @@ impl Game {
             if p == FirstEnvelope
                 && let Some(scores) = self.initial_scores.take()
             {
-                self.state.rankings = scores;
+                self.state.rankings = bytemuck::cast(scores);
             }
             if p == CommitScore {
                 self.scores_changed = true;
@@ -1577,7 +1587,7 @@ fn shortcuts_block_scores_until_the_next_game() {
             assert_eq!(game.phase, Input);
             game.keys.clear();
             game.state.lives[0] = 1;
-            game.state.score[3] = 9;
+            game.state.score.digits[3] = 9;
             game.state.dead = 1;
             for _ in 0..500 {
                 game.step();

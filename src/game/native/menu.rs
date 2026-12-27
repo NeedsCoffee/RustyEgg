@@ -248,8 +248,7 @@ pub(super) fn menu(g: &mut Game, phase: Phase) -> Phase {
             }
         }
         Demo => {
-            traced!(11464, random_byte(g));
-            g.state.level = g.state.seed[0] & 7;
+            g.state.level = traced!(11464, random_byte(g)) & 7;
             g.state.layout = g.state.level;
             traced!(11475, draw_level(g));
             let next = EndDemo;
