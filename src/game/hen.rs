@@ -12,14 +12,13 @@ pub(super) enum Direction {
 }
 
 impl Direction {
-    pub(super) fn from_bit(bit: u8) -> Self {
+    pub(super) fn from_bit(bit: u8) -> Option<Self> {
         match bit {
-            0 => Self::Idle,
-            1 => Self::Left,
-            2 => Self::Right,
-            4 => Self::Up,
-            8 => Self::Down,
-            _ => unreachable!("expected one direction bit"),
+            1 => Some(Self::Left),
+            2 => Some(Self::Right),
+            4 => Some(Self::Up),
+            8 => Some(Self::Down),
+            _ => None,
         }
     }
 

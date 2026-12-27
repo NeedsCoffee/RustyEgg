@@ -8,8 +8,8 @@ use super::players::random_byte;
 use super::select_sprite;
 use super::sprite::xor_sprite;
 use super::timing;
+use super::{Board, Pickup, Tile};
 use super::{HenPhase, Update};
-use super::{Pickup, Tile};
 
 // A descending player can contact the platform one row above
 // the foot probe. The two sides have different edge and subpixel limits.
@@ -220,30 +220,29 @@ pub(super) fn animate_lift(g: &mut Game) {
     g.state.lift_y[slot] = next;
     snapshot!(g, a = g.nz(!g.state.second_lift));
     g.state.second_lift = !g.state.second_lift;
-    g.cycles += 98 + if second { 12 } else { 8 } + if y == 224 { 5 } else { 1 };
+    g.cycles += timing::lift_step(second, y);
 }
 
 fn read_tile(g: &mut Game, x: u8, y: u8) -> Tile {
-    if y >= 25 || x >= 20 {
-        g.cycles += if y >= 25 { 13 } else { 17 };
+    if y >= Board::HEIGHT || x >= Board::WIDTH {
+        g.cycles += if y >= Board::HEIGHT { 13 } else { 17 };
         snapshot!(g, c = true, a = g.nz(0));
         return Tile::EMPTY;
     }
     let index = traced!(9170, tile_index(g, x, y));
-    g.cycles += 26 + u64::from(index >= 256);
-    let tile = g.state.tiles[index];
+    g.cycles += timing::tile_access(index, false);
+    let tile = g.state.board[(x, y)];
     snapshot!(g, a = g.nz(tile.0));
     tile
 }
 pub(super) fn store_tile(g: &mut Game, x: u8, y: u8, tile: Tile) {
     let index = traced!(9186, tile_index(g, x, y));
-    g.cycles += 19 + u64::from(index >= 256);
-    g.state.tiles[index] = tile;
+    g.cycles += timing::tile_access(index, true);
+    g.state.board[(x, y)] = tile;
 }
 pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
-    let offset = 20 * usize::from(y);
-    let column = usize::from(x);
-    let crossed = offset % 256 + column >= 256;
+    let index = Board::offset(x, y);
+    let crossed = index / 256 != Board::offset(0, y) / 256;
     g.cycles += 50 + u64::from(crossed);
     #[cfg(test)]
     {
@@ -258,11 +257,11 @@ pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
         g.c = row & 64 != 0 || overflow;
         g.x = index;
         g.nz(g.a);
-        if y >= 25 {
+        if y >= Board::HEIGHT {
             g.cycles = g.cycles - u64::from(crossed) + u64::from(overflow);
         }
     }
-    offset + column
+    index
 }
 // Every eighth update moves the duck. The halfway slot advances the
 // countdown, and the remaining slots rotate through the hens.
@@ -313,8 +312,7 @@ fn move_duck(g: &mut Game) {
         let right = g.state.duck_x.wrapping_add(4) < g.state.x;
         let up = g.state.y.wrapping_add(4) >= g.state.duck_y;
         facing = if right { 0 } else { 2 };
-        g.cycles += if right { 32 } else { 30 };
-        g.cycles += if up { 27 } else { 25 };
+        g.cycles += timing::duck_pursuit(right, up);
         for (axis, positive) in [(&mut g.state.duck_dx, right), (&mut g.state.duck_dy, up)] {
             let speed = *axis;
             let proposed = speed.wrapping_add(if positive { 1 } else { -1 });
@@ -377,7 +375,7 @@ impl Directions {
     }
 }
 
-fn unique_direction(g: &mut Game, #[cfg(test)] _call: u16, mask: Directions) -> bool {
+fn unique_direction(g: &mut Game, #[cfg(test)] _call: u16, mask: Directions) -> Option<Direction> {
     #[cfg(test)]
     {
         g.call(_call);
@@ -385,30 +383,30 @@ fn unique_direction(g: &mut Game, #[cfg(test)] _call: u16, mask: Directions) -> 
     }
     g.cycles += timing::direction_scan(mask.0);
     snapshot!(g, c = true);
-    mask.0.is_power_of_two()
+    Direction::from_bit(mask.0)
 }
 
 fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -> Direction {
-    if unique_direction(
+    if let Some(direction) = unique_direction(
         g,
         #[cfg(test)]
         9516,
         options,
     ) {
         g.cycles += 14;
-        return Direction::from_bit(options.0);
+        return direction;
     }
     // At a junction the hen may turn, but cannot double back.
     options.remove(current.opposite());
     g.cycles += if current.horizontal() { 33 } else { 31 };
-    if unique_direction(
+    if let Some(direction) = unique_direction(
         g,
         #[cfg(test)]
         9553,
         options,
     ) {
         g.cycles += 14;
-        return Direction::from_bit(options.0);
+        return direction;
     }
     #[cfg(test)]
     {
@@ -419,14 +417,14 @@ fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -
     loop {
         let choice = options.sample(traced!(9574, random_byte(g)));
         g.cycles += 25;
-        if unique_direction(
+        if let Some(direction) = unique_direction(
             g,
             #[cfg(test)]
             9583,
             choice,
         ) {
             g.cycles += 11;
-            return Direction::from_bit(choice.0);
+            return direction;
         }
         g.cycles += 1;
     }

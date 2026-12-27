@@ -156,7 +156,7 @@ pub(super) fn place_player(g: &mut Game) -> Phase {
     [g.state.tile_x, g.state.tile_y] = [7, 2];
     [g.state.offset_x, g.state.offset_y] = [7, 0];
     g.state.set_action(Action::Walk);
-    g.state.facing = 1;
+    g.state.face(super::Facing::Right);
     traced!(12113, draw_life(g));
     let next = g.pending.spawn.take().expect("spawn destination");
     g.transition(next, 59)

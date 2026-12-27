@@ -1,6 +1,6 @@
 //! Variable BBC cycle costs that affect frame pacing and sound offsets.
 //! Keep timing independent of the order in which Rust evaluates the game rules.
-use super::{Action, Direction, HenPhase};
+use super::{Action, Direction, Facing, HenPhase};
 
 pub(super) fn player_input(action: Action, directions: u8) -> u64 {
     let dispatch = match action {
@@ -13,11 +13,11 @@ pub(super) fn player_input(action: Action, directions: u8) -> u64 {
     41 + 4 * u64::from(directions.count_ones()) + dispatch
 }
 
-pub(super) fn player_pose(facing: i8, offset: u8, climbing: bool, moving: bool) -> u64 {
-    let facing_cost = match facing.signum() {
-        0 => 11,
-        1 => 14,
-        _ => 15,
+pub(super) fn player_pose(facing: Facing, offset: u8, climbing: bool, moving: bool) -> u64 {
+    let facing_cost = match facing {
+        Facing::Front => 11,
+        Facing::Right => 14,
+        Facing::Left => 15,
     };
     let motion = match (climbing, moving) {
         (true, true) => 1,
@@ -26,6 +26,19 @@ pub(super) fn player_pose(facing: i8, offset: u8, climbing: bool, moving: bool) 
         (false, false) => 3,
     };
     facing_cost + 37 + 3 * u64::from(offset >= 4) + motion
+}
+
+pub(super) fn duck_pursuit(right: bool, up: bool) -> u64 {
+    55 + 2 * u64::from(right) + 2 * u64::from(up)
+}
+
+pub(super) fn lift_step(second: bool, y: u8) -> u64 {
+    107 + 4 * u64::from(second) + 4 * u64::from(y == 224)
+}
+
+pub(super) fn tile_access(index: usize, write: bool) -> u64 {
+    let base = if write { 19 } else { 26 };
+    base + u64::from(index >= 256)
 }
 
 // The direction scan examined every bit through the highest set bit.
@@ -62,8 +75,8 @@ pub(super) fn score_comparison(equal_digits: usize, qualifies: bool) -> u64 {
     59 + 20 * equal_digits as u64 + finish
 }
 
-pub(super) fn score_digit(place: u8, carry: bool) -> u64 {
-    29 + 4 * u64::from(place == 3) + 9 * u64::from(carry)
+pub(super) fn score_digit(earns_life: bool, carry: bool) -> u64 {
+    29 + 4 * u64::from(earns_life) + 9 * u64::from(carry)
 }
 
 pub(super) fn direction_probe(direction: Direction, accessible: bool) -> u64 {

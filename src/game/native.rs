@@ -6,10 +6,10 @@ use super::phase::Phase::{self, *};
 use super::{
     Game, Note, Request,
     assets::{Caption, DEATH_NOTES, LAYOUTS, PALETTE, SPRITES, Sprite},
-    board::{Pickup, Tile},
+    board::{Board, Pickup, Tile},
     hen::{Direction, Hen, HenPhase},
     schedule::Update,
-    state::Action,
+    state::{Action, Facing},
 };
 // Omit register expressions entirely from production, including reads
 // of registers that exist only in the reference build.

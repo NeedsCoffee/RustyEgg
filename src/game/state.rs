@@ -2,7 +2,7 @@
 #[cfg(test)]
 use super::hen::{Direction, HenPhase};
 use super::{
-    Ranking, Score, board::Tile, hen::Hen, input::Controls, player::PlayerRecord, rng::GameRng,
+    Ranking, Score, board::Board, hen::Hen, input::Controls, player::PlayerRecord, rng::GameRng,
     schedule::Schedule,
 };
 use bytemuck::Zeroable;
@@ -15,6 +15,14 @@ pub(super) enum Action {
     Jump,
     Fall,
     Ride,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Zeroable)]
+#[repr(i8)]
+pub(super) enum Facing {
+    Left = -1,
+    Front = 0,
+    Right = 1,
 }
 
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
@@ -71,11 +79,17 @@ pub(super) struct GameState {
     pub(super) action: u8,
     pub(super) age: u8,
     pub(super) drift: i8,
-    pub(super) facing: i8,
+    #[cfg(test)]
+    facing: i8,
+    #[cfg(not(test))]
+    facing: Facing,
     pub(super) difficulty: u8,
     #[cfg(test)]
     pub(super) record: u8,
+    #[cfg(test)]
     pub(super) dead: u8,
+    #[cfg(not(test))]
+    dead: bool,
     pub(super) level: u8,
     #[cfg(test)]
     pub(super) level_ptr: [u8; 2],
@@ -154,7 +168,7 @@ pub(super) struct GameState {
     #[cfg(test)]
     pub(super) spare: [u8; 48],
     pub(super) records: [PlayerRecord; 4],
-    pub(super) tiles: [Tile; 512],
+    pub(super) board: Board,
     // Three eight-byte MOS sound blocks are mutable game assets.
     #[cfg(test)]
     level_text: [u8; 1176],
@@ -273,7 +287,10 @@ impl GameState {
                 row: self.hen_bytes[3][index],
                 phase: HenPhase::from_byte(self.hen_bytes[4][index]),
                 pose: self.hen_bytes[5][index],
-                direction: Direction::from_bit(self.hen_bytes[6][index]),
+                direction: match self.hen_bytes[6][index] {
+                    0 => Direction::Idle,
+                    bit => Direction::from_bit(bit).expect("invalid hen direction"),
+                },
             }
         }
     }
@@ -406,6 +423,61 @@ impl GameState {
     }
 
     pub(super) fn record_death(&mut self) {
-        self.dead = self.dead.wrapping_add(1);
+        #[cfg(test)]
+        {
+            self.dead = self.dead.wrapping_add(1);
+        }
+        #[cfg(not(test))]
+        {
+            self.dead = true;
+        }
+    }
+
+    pub(super) fn revive(&mut self) {
+        self.dead = Default::default();
+    }
+
+    pub(super) fn is_dead(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.dead != 0
+        }
+        #[cfg(not(test))]
+        {
+            self.dead
+        }
+    }
+
+    pub(super) fn facing(&self) -> Facing {
+        #[cfg(test)]
+        {
+            match self.facing.cmp(&0) {
+                std::cmp::Ordering::Less => Facing::Left,
+                std::cmp::Ordering::Equal => Facing::Front,
+                std::cmp::Ordering::Greater => Facing::Right,
+            }
+        }
+        #[cfg(not(test))]
+        {
+            self.facing
+        }
+    }
+
+    pub(super) fn face(&mut self, facing: Facing) {
+        #[cfg(test)]
+        {
+            self.facing = facing as i8;
+        }
+        #[cfg(not(test))]
+        {
+            self.facing = facing;
+        }
+    }
+
+    pub(super) fn pickup_position(&self) -> (u8, u8) {
+        (
+            self.tile_x,
+            self.tile_y.wrapping_add(u8::from(self.offset_y >= 4)),
+        )
     }
 }

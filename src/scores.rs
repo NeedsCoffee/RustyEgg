@@ -88,10 +88,11 @@ fn score_survives_restart() {
         }
     }
     game.keys.clear();
-    let progress = game.player_progress_mut();
-    *progress.lives = 1;
-    progress.score[0] = 9;
-    *progress.dead = 1;
+    game.set_player_lives(1);
+    game.set_player_score(rustyegg::game::Score {
+        digits: [9, 0, 0, 0, 0, 0, 0, 0],
+    });
+    game.kill_player();
     for _ in 0..500 {
         game.step();
         if game.entering_name() {

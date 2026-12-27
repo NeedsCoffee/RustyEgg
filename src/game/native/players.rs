@@ -55,7 +55,7 @@ pub(super) fn reset_state(g: &mut Game) {
     g.state.schedule = Default::default();
     g.state.hen_index = 0;
     g.state.extra_life = Default::default();
-    g.state.dead = 0;
+    g.state.revive();
     g.state.freeze = 0;
     g.state.rng.reset();
     snapshot!(g, c = difficulty >= 4, x = difficulty, a = g.nz(118));

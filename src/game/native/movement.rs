@@ -1,4 +1,4 @@
-use super::Action;
+use super::super::ranking::Award;
 use super::Game;
 use super::Note;
 use super::Phase::{self, *};
@@ -6,6 +6,7 @@ use super::Request;
 use super::actors::{check_platform, draw_player, erase_pickup, probe};
 use super::scores::add_score;
 use super::timing;
+use super::{Action, Facing};
 use super::{Pickup, Tile};
 
 // Positions and deltas wrap like the BBC's bytes. Cycles drive the frame
@@ -48,7 +49,11 @@ fn shifted_tile(tile: u8, offset: u8) -> (u8, u64) {
 
 fn face_travel(g: &mut Game) {
     if g.state.dx != 0 {
-        g.state.facing = g.state.dx;
+        g.state.face(if g.state.dx < 0 {
+            Facing::Left
+        } else {
+            Facing::Right
+        });
         g.cycles += 3;
     } else {
         g.cycles += 1;
@@ -157,14 +162,14 @@ fn climb(g: &mut Game) {
         {
             g.state.dy = 0;
             g.state.set_action(Action::Walk);
-            g.state.facing = 0;
+            g.state.face(Facing::Front);
             g.cycles += 13;
             return;
         }
         g.cycles += 1;
     }
     g.state.dx = 0;
-    g.state.facing = 0;
+    g.state.face(Facing::Front);
     g.cycles += 10;
     if g.state.dy == 0 {
         g.cycles += 1;
@@ -477,10 +482,10 @@ fn advance_player(g: &mut Game) {
         &mut player.offset_y,
         player.dy,
     );
-    let (pose, offset) = match g.state.facing.signum() {
-        0 => (12, g.state.offset_y),
-        1 => (6, g.state.offset_x),
-        _ => (9, g.state.offset_x),
+    let (pose, offset) = match g.state.facing() {
+        Facing::Front => (12, g.state.offset_y),
+        Facing::Right => (6, g.state.offset_x),
+        Facing::Left => (9, g.state.offset_x),
     };
     #[cfg(test)]
     {
@@ -489,7 +494,7 @@ fn advance_player(g: &mut Game) {
     }
     let climbing = g.state.action() == Action::Climb;
     let moving = if climbing { g.state.dy } else { g.state.dx } != 0;
-    g.cycles += timing::player_pose(g.state.facing, offset, climbing, moving);
+    g.cycles += timing::player_pose(g.state.facing(), offset, climbing, moving);
     let frame = if moving {
         [0, 1, 0, 2][usize::from(offset / 2)]
     } else {
@@ -502,7 +507,7 @@ fn advance_player(g: &mut Game) {
 
 fn check_pickup(g: &mut Game) -> Phase {
     snapshot!(g, a = g.state.offset_y);
-    let y = g.state.tile_y.wrapping_add(u8::from(g.state.offset_y >= 4));
+    let (x, y) = g.state.pickup_position();
     #[cfg(test)]
     {
         g.state.value = y;
@@ -511,7 +516,7 @@ fn check_pickup(g: &mut Game) -> Phase {
         g,
         #[cfg(test)]
         8708,
-        g.state.tile_x,
+        x,
         y,
     );
     #[cfg(test)]
@@ -550,23 +555,23 @@ fn check_pickup(g: &mut Game) -> Phase {
 }
 
 pub(super) fn collect(g: &mut Game, kind: Pickup) -> Phase {
-    let y = g.state.tile_y.wrapping_add(u8::from(g.state.offset_y >= 4));
-    let cell = g.state.tiles[usize::from(y) * 20 + usize::from(g.state.tile_x)];
+    let (x, y) = g.state.pickup_position();
+    let cell = g.state.board[(x, y)];
     g.state.active_record_mut().collect(kind, cell.item_index());
-    snapshot!(g, x = g.state.tile_x, y = g.state.value);
+    snapshot!(g, x = x, y = g.state.value);
     g.cycles += 37;
     if kind == Pickup::Grain {
-        traced!(8809, erase_pickup(g, kind, g.state.tile_x, y));
+        traced!(8809, erase_pickup(g, kind, x, y));
         snapshot!(g, a = 5, x = 6);
-        traced!(8816, add_score(g, 6, 5));
+        traced!(8816, add_score(g, Award::Tens(5)));
         snapshot!(g, a = g.nz(20));
         g.state.freeze = 20;
         g.cycles += 21;
     } else {
-        traced!(8754, erase_pickup(g, kind, g.state.tile_x, y));
+        traced!(8754, erase_pickup(g, kind, x, y));
         let points = g.state.level / 4 + 1;
         snapshot!(g, a = points.min(10), x = 5);
-        traced!(8772, add_score(g, 5, points.min(10)));
+        traced!(8772, add_score(g, Award::Hundreds(points.min(10))));
         g.cycles += 32 + if points < 10 { 1 } else { 2 };
     }
     g.transition(PlayFootstep, 0)

@@ -55,7 +55,7 @@ pub(super) fn update_actors(g: &mut Game) -> Phase {
 }
 
 pub(super) fn check_death(g: &mut Game) -> Phase {
-    if g.state.dead != 0 {
+    if g.state.is_dead() {
         g.cycles += 7;
         return Death;
     }

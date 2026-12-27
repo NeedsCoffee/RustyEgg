@@ -1,3 +1,4 @@
+use super::super::ranking::{Award, DigitChange};
 use super::Caption;
 use super::Game;
 use super::Phase::{self, *};
@@ -11,32 +12,32 @@ use super::select_sprite;
 use super::sprite::xor_sprite;
 
 // The first two digits of a player's eight-byte decimal score are hidden.
-pub(super) fn add_score(g: &mut Game, mut place: u8, mut points: u8) {
-    loop {
-        let slot = usize::from(place);
-        g.state.colour = 8;
-        snapshot!(g, y = g.state.score.digits[slot]);
-        let (old, digit, carry) = g.state.score.add_digit(slot, points);
-        if place == 3 {
+pub(super) fn add_score(g: &mut Game, award: Award) {
+    g.state.colour = 8;
+    for change in g.state.score.award(award) {
+        let earns_life = change.earns_life();
+        let DigitChange {
+            place,
+            old,
+            digit,
+            carry,
+        } = change;
+        snapshot!(g, y = old);
+        if earns_life {
             g.state.request_life();
         }
         snapshot!(g, c = carry, a = digit);
-        g.cycles += super::timing::score_digit(place, carry);
-        if !carry {
+        g.cycles += super::timing::score_digit(earns_life, carry);
+        if carry {
+            traced!(6863, score_digit(g, place, old, digit));
+            snapshot!(g, a = 1, x = g.nz(place.wrapping_sub(1)));
+            g.cycles += if place == 0 { 12 } else { 7 };
+        } else {
             score_digit(g, place, old, digit);
-            return;
         }
-        traced!(6863, score_digit(g, place, old, digit));
-        points = 1;
-        snapshot!(g, a = 1, x = g.nz(place.wrapping_sub(1)));
-        let Some(previous) = place.checked_sub(1) else {
-            g.cycles += 12;
-            return;
-        };
-        place = previous;
-        g.cycles += 7;
     }
 }
+
 fn score_digit(g: &mut Game, place: u8, old: u8, new: u8) {
     snapshot!(g, c = place >= 2);
     if place < 2 {

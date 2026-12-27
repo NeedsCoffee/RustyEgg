@@ -1,3 +1,4 @@
+use super::super::ranking::Award;
 use super::Note;
 use super::countdown::decrement_bonus;
 use super::requests::sound;
@@ -19,7 +20,7 @@ pub(super) fn check_bonus(g: &mut Game, phase: Phase) -> Phase {
 
 pub(super) fn award_bonus(g: &mut Game) -> Phase {
     snapshot!(g, a = 1, x = 6);
-    traced!(10772, add_score(g, 6, 1));
+    traced!(10772, add_score(g, Award::Tens(1)));
     traced!(10775, decrement_bonus(g));
     traced!(10778, award_life(g));
     g.cycles += 27;

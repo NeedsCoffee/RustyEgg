@@ -39,7 +39,7 @@ pub(super) fn draw_level(g: &mut Game) {
         g.state.ladders = layout.ladders.len() as u8;
         g.state.grain_count = layout.grain.len() as u8;
     }
-    g.state.tiles.fill(Tile::EMPTY);
+    g.state.board.clear();
     g.cycles += 3944;
     for ladder in [false, true] {
         g.state.colour = if ladder { 8 } else { 10 };

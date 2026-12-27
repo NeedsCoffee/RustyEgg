@@ -70,7 +70,7 @@ fn last_life_below_screen_reaches_name_entry() {
         }
     }
     assert_eq!(g.ticks, 4600);
-    *g.player_progress_mut().lives = 1;
+    g.set_player_lives(1);
     // Leave the recorded route on level five and fall past the bottom edge.
     for mask in [
         14, 29, 28, 23, 3, 17, 18, 21, 3, 19, 4, 12, 9, 0, 20, 12, 24, 7, 24, 25, 2, 10, 27, 8,

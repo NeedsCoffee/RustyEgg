@@ -28,13 +28,6 @@ fn native_assets_match_source() {
 pub use ranking::{Ranking, Score};
 pub type HighScores = [Ranking; 10];
 
-/// Mutable progress for the active player, without exposing the whole engine.
-pub struct PlayerProgress<'a> {
-    pub lives: &'a mut u8,
-    pub score: &'a mut [u8; 8],
-    pub dead: &'a mut u8,
-}
-
 #[derive(Clone)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct Game {
@@ -259,16 +252,17 @@ impl Game {
             ..Self::boot()
         }
     }
-    pub fn player_progress_mut(&mut self) -> PlayerProgress<'_> {
-        let state = &mut *self.state;
-        PlayerProgress {
-            #[cfg(test)]
-            lives: &mut state.lives[usize::from(state.player)],
-            #[cfg(not(test))]
-            lives: &mut state.records[usize::from(state.player)].lives,
-            score: &mut state.score.digits,
-            dead: &mut state.dead,
-        }
+    pub fn set_player_lives(&mut self, lives: u8) {
+        *self.state.active_lives_mut() = lives;
+    }
+
+    pub fn set_player_score(&mut self, score: Score) {
+        assert!(score.digits.iter().all(|&digit| digit < 10));
+        self.state.score = score;
+    }
+
+    pub fn kill_player(&mut self) {
+        self.state.record_death();
     }
 
     pub fn rankings(&self) -> &HighScores {
