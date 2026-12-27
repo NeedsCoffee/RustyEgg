@@ -10,23 +10,7 @@ For offline play, extract the browser ZIP and open `RustyEgg.html` in your brows
 For Windows, Linux or macOS, choose your platform under **Assets** on the release page.
 On Windows, extract the ZIP and run `RustyEgg.exe`.
 
-## Linux console support in 1.2.3
-
-**Linux x86-64** has two downloads. Extract the archive for your session.
-
-| Session | Archive suffix | Run |
-| --- | --- | --- |
-| X11 or Wayland desktop | `Linux-x86_64.tar.gz` | `./rustyegg` |
-| Local text console with DRM/KMS | `Linux-console-x86_64.tar.gz` | `./rustyegg-console` |
-
-The new console build runs fullscreen without a desktop. Launch it from an
-active Linux text console such as `/dev/tty2` with access to the DRM card
-and ALSA sound. It centres the game at an integer scale on displays of at
-least 640×512. Press **F12** or **Left Ctrl+C** to quit. Both Linux builds
-share your saved keys and high scores when run under the same account.
-For a graphical terminal, use the desktop build.
-
-## About RustyEgg
+## The road to RustyEgg 2.0
 
 | Title screen | Level 1 |
 | --- | --- |
@@ -37,6 +21,74 @@ We disassembled the original 6502 machine code from the
 and translated it into Rust. To achieve near-perfect parity with the
 original, we carefully compared gameplay, graphics, sound and timing
 against the same disk image running in the jsbeeb BBC Micro emulator.
+
+By v1.2.0 we'd translated all 676 blocks of BBC Micro gameplay into
+native Rust. That left us with a wonderfully awkward question for
+**v2.0.0**. How much of the BBC Micro could we take out of the code
+without Hen House Harry noticing?
+
+### Teaching Rust the rules of Chuckie Egg
+
+Take a jump onto a moving lift. Where Harry lands matters, of course.
+So does how long the BBC took to decide he'd landed. Lose a few clock
+cycles along the way and the next sound can start early.
+
+We separated those two jobs. The gameplay code describes what happens
+when Harry meets a lift or tries to catch a ladder. Separate timing
+routines account for the work the BBC did on each path. We gave the
+same attention to the hens, scoring, multiplayer turns and the journey
+from losing your last life to entering your name on the high-score table.
+
+We kept the oddities too. The level counter still wraps around. Hold K
+a little too long when redefining the keys and congratulations, you've
+just chosen K for Up.
+
+We reviewed **all 436 functions across 53 production Rust files** and
+implemented 84 of the 85 recommendations. We kept the audio lock because
+we couldn't establish that replacing it would preserve the timing.
+We also resolved all 261 Clippy warnings on both Intel and Apple Silicon
+macOS without suppressing a single lint.
+
+### Would Harry notice?
+
+We kept the old interpreter in the test suite so it could play the same
+recorded route as the Rust engine, all the way to the start of level nine.
+For v2 we also replayed that route before and after the refactoring and
+compared the results byte for byte.
+
+| What we compared across the refactoring | What matched |
+| --- | --- |
+| Game state, screen memory and timing | All 11,862 steps |
+| Sound chip commands and the exact clock time of each write | All 26,335 writes |
+| Audio at 48 kHz | All 18,244,848 samples |
+
+That's over six minutes of sound without a single sample changing.
+The [production audit](RUST_AUDIT.md) records what we changed and why.
+The [fidelity notes](docs/FIDELITY.md) explain how we checked the game
+against the BBC original and where the comparisons stop.
+
+[Version 2.0.0](https://github.com/NeedsCoffee/RustyEgg/releases/tag/v2.0.0)
+ships in five builds, all sharing the same game engine. There's one for
+Windows, a universal Mac app, Linux desktop and console builds, and an
+offline web edition that fits the whole game into a single HTML file.
+
+## Choosing a Linux build
+
+**Linux x86-64** has two downloads. Extract the archive for your session.
+
+| Session | Archive suffix | Run |
+| --- | --- | --- |
+| X11 or Wayland desktop | `Linux-x86_64.tar.gz` | `./rustyegg` |
+| Local text console with DRM/KMS | `Linux-console-x86_64.tar.gz` | `./rustyegg-console` |
+
+The console build runs fullscreen without a desktop. Launch it from an
+active Linux text console such as `/dev/tty2` with access to the DRM card
+and ALSA sound. It centres the game at an integer scale on displays of at
+least 640×512. Press **F12** or **Left Ctrl+C** to quit. Both Linux builds
+share your saved keys and high scores when run under the same account.
+For a graphical terminal, use the desktop build.
+
+## Building and testing
 
 * [Build, test and package the game](docs/BUILD.md)
 * [Play on a Linux text console with DRM/KMS](docs/BUILD.md#linux-text-console-drmkms)
@@ -51,7 +103,7 @@ All 676 blocks of BBC gameplay now run as native Rust routines. Movement,
 collisions, scoring and sound timing still follow the original update order.
 The compact interpreter runs alongside the new engine in tests.
 
-The Windows x64 executable is **97 KiB** in our local production build,
+In v1.2.0 the Windows x64 executable was **97 KiB** in our local production build,
 down from 373 KiB in 1.1.0. The WebAssembly module shrank from 137 to
 79 KiB. These are unpacked sizes. The Windows build uses Win32 for input
 and presentation and WASAPI for audio.
