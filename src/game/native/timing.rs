@@ -36,9 +36,23 @@ pub(super) fn lift_step(second: bool, y: u8) -> u64 {
     107 + 4 * u64::from(second) + 4 * u64::from(y == 224)
 }
 
+const PAGE_SIZE: usize = 256;
+
+fn page_crossing(base: usize, address: usize) -> u64 {
+    u64::from(base / PAGE_SIZE != address / PAGE_SIZE)
+}
+
+pub(super) fn sprite_pixel(row: usize, pixel: usize) -> u64 {
+    13 + page_crossing(row, pixel)
+}
+
+pub(super) fn tile_index(row: usize, index: usize) -> u64 {
+    50 + page_crossing(row, index)
+}
+
 pub(super) fn tile_access(index: usize, write: bool) -> u64 {
     let base = if write { 19 } else { 26 };
-    base + u64::from(index >= 256)
+    base + u64::from(index >= PAGE_SIZE)
 }
 
 // The direction scan examined every bit through the highest set bit.

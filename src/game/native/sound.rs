@@ -42,7 +42,7 @@ pub(super) fn play_death_note(g: &mut Game, phase: Phase) -> Phase {
     sound(
         g,
         Note {
-            channel: 3,
+            channel: Note::QUEUED_TONE,
             envelope: 2,
             pitch,
             duration,
@@ -56,7 +56,7 @@ pub(super) fn movement_sound(g: &mut Game) -> Phase {
     if g.state.dx == 0 && g.state.dy == 0 {
         return g.transition(UpdateActors, 14);
     }
-    snapshot!(g, a = g.nz(g.state.schedule.0 & 1));
+    snapshot!(g, a = g.nz(g.state.schedule.tick & 1));
     if !g.state.schedule.footstep_due() {
         return g.transition(UpdateActors, 22);
     }
@@ -106,7 +106,7 @@ pub(super) fn movement_sound(g: &mut Game) -> Phase {
     sound(
         g,
         Note {
-            channel: 19,
+            channel: Note::IMMEDIATE_TONE,
             envelope: 1,
             pitch,
             duration: 1,

@@ -1,6 +1,52 @@
 use bytemuck::Zeroable;
 
 #[repr(transparent)]
+#[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
+#[cfg_attr(test, derive(bytemuck::Pod))]
+pub(super) struct Bindings([u8; 5]);
+
+impl Bindings {
+    pub(super) const DEFAULT_KEYS: [u8; 5] = [0x67, 0x66, 0x61, 0x41, 0x62];
+
+    // Only the interpreter comparison needs complemented BBC key codes.
+    fn storage_code(code: u8) -> u8 {
+        if cfg!(test) { !code } else { code }
+    }
+
+    pub(super) fn keys(self) -> [u8; 5] {
+        self.0.map(Self::storage_code)
+    }
+
+    pub(super) fn key(self, slot: usize) -> u8 {
+        Self::storage_code(self.0[slot])
+    }
+
+    pub(super) fn assign(&mut self, slot: usize, code: u8) {
+        self.0[slot] = Self::storage_code(code);
+    }
+}
+
+impl From<[u8; 5]> for Bindings {
+    fn from(keys: [u8; 5]) -> Self {
+        Self(keys.map(Self::storage_code))
+    }
+}
+
+pub(super) struct MatrixKey {
+    pub(super) row: u8,
+    pub(super) column: u8,
+}
+
+impl From<u8> for MatrixKey {
+    fn from(code: u8) -> Self {
+        Self {
+            row: code >> 4,
+            column: code & 0x0f,
+        }
+    }
+}
+
+#[repr(transparent)]
 #[derive(Default, Clone, Copy, Zeroable, bytemuck::Pod, PartialEq, Eq)]
 pub(super) struct Controls(pub(super) u8);
 

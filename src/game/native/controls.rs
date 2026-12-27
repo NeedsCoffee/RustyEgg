@@ -1,9 +1,10 @@
+use super::super::input::MatrixKey;
 use super::Caption;
 use super::Game;
 use super::Phase::{self, *};
 use super::Request;
 use super::drawing::{KEY_PROMPTS, draw_caption, key_label, show_bindings};
-use super::requests::{await_host, poll_key};
+use super::requests::{FixedKey, await_host, poll_key};
 
 use crate::game::input::Controls;
 
@@ -42,7 +43,7 @@ pub(super) fn begin_binding(g: &mut Game) -> Phase {
     #[cfg(test)]
     {
         g.state.input = Controls::default();
-        g.state.score.digits[0] = 84;
+        g.state.score.digits[0] = RESERVED_H;
     }
     draw_caption(
         g,
@@ -118,7 +119,7 @@ pub(super) fn reject_binding(g: &mut Game) -> Phase {
 }
 
 pub(super) fn poll_resume(g: &mut Game) -> Phase {
-    poll_key(g, 171, CheckResume)
+    poll_key(g, FixedKey::Pause, CheckResume)
 }
 
 pub(super) fn check_pause_key(g: &mut Game, phase: Phase) -> Phase {
@@ -134,7 +135,7 @@ pub(super) fn check_pause_key(g: &mut Game, phase: Phase) -> Phase {
     g.cycles += 4;
     match phase {
         CheckPause => PollResume,
-        CheckResume => poll_key(g, 143, CheckQuit),
+        CheckResume => poll_key(g, FixedKey::Escape, CheckQuit),
         _ => {
             snapshot!(g, a = g.nz(128));
             g.state.input = Controls::QUIT;
@@ -184,7 +185,7 @@ pub(super) fn apply_binding(g: &mut Game) -> Phase {
     }
     g.cycles += 11;
     g.pending.control_index += 1;
-    if g.pending.control_index < g.state.bindings.len() {
+    if g.pending.control_index < KEY_PROMPTS.len() {
         return poll_control(g);
     }
     g.pending.control_index = 0;
@@ -202,15 +203,15 @@ const CONTROL_RETURNS: [Phase; 5] = [ReadLeft, ReadDown, ReadUp, ReadJump, EndCo
 // Each keyboard response can end a host frame, including while paused.
 fn poll_control(g: &mut Game) -> Phase {
     let index = g.pending.control_index;
-    let binding = g.state.bindings[index];
+    let code = g.binding(index);
     #[cfg(test)]
     {
         g.state.input_mask = 1 << index;
-        g.x = g.nz(binding);
+        g.x = g.nz(!code);
         g.trace_call(CONTROL_RETURNS[index]);
     }
     snapshot!(g, y = 255, a = g.nz(129));
-    g.request = Request::Key(!binding);
+    g.request = Request::Key(code);
     await_host(g, KeyboardRequest, ApplyBinding, 19)
 }
 
@@ -225,6 +226,8 @@ fn start_binding(g: &mut Game, index: usize) -> Phase {
     ScanShift
 }
 
+const RESERVED_H: u8 = FixedKey::Pause as u8;
+
 // The reserved key is checked after the previously accepted bindings.
 pub(super) fn validate_binding(g: &mut Game) -> Phase {
     let code = g.scanned_key.take().expect("key selected for binding");
@@ -237,21 +240,24 @@ pub(super) fn validate_binding(g: &mut Game) -> Phase {
         g.state.work.copy_from_slice(&[code & 15, code & 240, 0, 0]);
     }
     g.cycles += 35;
+    let candidate = MatrixKey::from(code);
     let mut same_column = false;
     let mut same_row = false;
+    let bindings = g.state.bindings;
     let prior = KEY_PROMPTS[..count]
         .iter()
         .rev()
-        .map(|&(slot, _)| !g.state.bindings[slot]);
-    for (index, key) in prior.chain([84]).enumerate() {
+        .map(|&(slot, _)| bindings.key(slot));
+    for (index, key) in prior.chain([RESERVED_H]).enumerate() {
         snapshot!(g, c = g.x >= key);
         g.cycles += 8 + u64::from(index != 0);
         if key == code {
             g.cycles += 1;
             return ScanShift;
         }
-        let column = key & 15 == code & 15;
-        let row = key >> 4 == code >> 4;
+        let existing = MatrixKey::from(key);
+        let column = existing.column == candidate.column;
+        let row = existing.row == candidate.row;
         same_column |= column;
         same_row |= row;
         g.cycles += 28 + 4 * (u64::from(column) + u64::from(row));
@@ -287,7 +293,7 @@ pub(super) fn validate_binding(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.transition(BINDING_RETURNS[count], 0);
 
-    g.state.bindings[KEY_PROMPTS[count].0] = !code;
+    g.state.bindings.assign(KEY_PROMPTS[count].0, code);
     if let Some(&(_, caption)) = KEY_PROMPTS.get(count + 1) {
         draw_caption(
             g,

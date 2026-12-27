@@ -1,4 +1,5 @@
 use super::{Game, scores::draw_digit, timing};
+use crate::game::state::SpriteColour;
 
 #[derive(Clone, Copy)]
 enum Counter {
@@ -83,7 +84,7 @@ fn countdown(g: &mut Game, counter: Counter) -> bool {
 }
 
 pub(super) fn advance_clock(g: &mut Game) {
-    g.state.colour = 8;
+    g.state.colour = SpriteColour::MAGENTA;
     snapshot!(g, a = g.state.freeze);
     g.cycles += 10;
     if g.state.freeze != 0 {

@@ -10,10 +10,11 @@ use super::players::trace_score_row;
 use super::requests::await_host;
 use super::select_sprite;
 use super::sprite::xor_sprite;
+use crate::game::state::SpriteColour;
 
 // The first two digits of a player's eight-byte decimal score are hidden.
 pub(super) fn add_score(g: &mut Game, award: Award) {
-    g.state.colour = 8;
+    g.state.colour = SpriteColour::MAGENTA;
     for change in g.state.score.award(award) {
         let earns_life = change.earns_life();
         let DigitChange {

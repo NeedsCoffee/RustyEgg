@@ -43,17 +43,8 @@ pub(super) fn reset_state(g: &mut Game) {
     let difficulty = g.state.level / 8;
     g.state.layout = g.state.level % 8;
     g.state.difficulty = difficulty;
-    #[cfg(test)]
-    {
-        g.state.duck_free = u8::from(difficulty != 0);
-    }
-    #[cfg(not(test))]
-    {
-        g.state.duck_free = difficulty != 0;
-    }
-    g.state.last_hen = if difficulty < 4 { 8 } else { 5 };
-    g.state.schedule = Default::default();
-    g.state.hen_index = 0;
+    g.state.duck.set_released(difficulty != 0);
+    g.state.schedule = super::super::schedule::Schedule::new(difficulty);
     g.state.extra_life = Default::default();
     g.state.revive();
     g.state.freeze = 0;

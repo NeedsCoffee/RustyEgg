@@ -19,14 +19,14 @@ pub(super) fn xor_sprite(g: &mut Game, position: PixelPosition, image: &Sprite) 
                 let set = bits & (128 >> bit) != 0;
                 if set {
                     let dst = base + pixel / 2 * 8;
-                    let mask = g.state.colour >> (pixel % 2);
+                    let mask = g.state.colour.mask(pixel);
                     // A falling player can cross the end of video RAM before death.
                     // Off-screen pixels still cost cycles.
                     if let Some(pixel) = g.state.screen.get_mut(dst) {
                         *pixel ^= mask;
                         snapshot!(g, a = *pixel);
                     }
-                    g.cycles += 13 + u64::from(base / 256 != dst / 256);
+                    g.cycles += super::timing::sprite_pixel(base, dst);
                 }
                 #[cfg(test)]
                 {
@@ -45,7 +45,7 @@ pub(super) fn xor_sprite(g: &mut Game, position: PixelPosition, image: &Sprite) 
             {
                 let last = first + image.stride * 8 - 1;
                 let half = (last % 2) as u8;
-                let mask = g.state.colour >> half;
+                let mask = g.state.colour.mask(last);
                 g.x = g.nz(0);
                 g.y = (last / 2 * 8) as u8;
                 g.state.source = (image.address + image.rows.len() as u16).to_le_bytes();

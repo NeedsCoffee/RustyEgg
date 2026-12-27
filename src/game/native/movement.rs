@@ -36,14 +36,30 @@ pub(super) fn move_player(g: &mut Game) -> Phase {
     advance_player(g);
     check_pickup(g)
 }
-// Both crossings count towards timing for wrapped offsets 128..=135,
-// even though their effects on the tile cancel.
-fn shifted_tile(tile: u8, offset: u8) -> (u8, u64) {
-    match offset {
-        0..=7 => (tile, 0),
-        8..=127 => (tile.wrapping_add(1), 1),
-        128..=135 => (tile, 2),
-        _ => (tile.wrapping_sub(1), 1),
+
+const TILE_SIZE: u8 = super::Board::TILE_SIZE;
+
+struct TilePosition {
+    tile: u8,
+    offset: u8,
+    crossings: u64,
+}
+
+fn shifted_tile(tile: u8, offset: u8, delta: i8) -> TilePosition {
+    let next = offset.wrapping_add_signed(delta);
+    const HALF_RANGE: u8 = 128;
+    const AFTER_WRAP: u8 = HALF_RANGE + TILE_SIZE;
+    // The first tile past the signed limit counts as two opposing crossings.
+    let (tile, crossings) = match next {
+        0..TILE_SIZE => (tile, 0),
+        TILE_SIZE..HALF_RANGE => (tile.wrapping_add(1), 1),
+        HALF_RANGE..AFTER_WRAP => (tile, 2),
+        AFTER_WRAP.. => (tile.wrapping_sub(1), 1),
+    };
+    TilePosition {
+        tile,
+        offset: next % TILE_SIZE,
+        crossings,
     }
 }
 
@@ -106,8 +122,11 @@ fn walk(g: &mut Game) {
         g.cycles += 13;
     } else {
         g.state.dy = 0;
-        let offset = g.state.offset_x.wrapping_add_signed(g.state.dx);
-        let (x, crossings) = shifted_tile(g.state.tile_x, offset);
+        let TilePosition {
+            tile: x,
+            offset,
+            crossings,
+        } = shifted_tile(g.state.tile_x, g.state.offset_x, g.state.dx);
         g.cycles += 41 + crossings;
         if !probe(
             g,
@@ -118,7 +137,7 @@ fn walk(g: &mut Game) {
         )
         .platform()
         {
-            let right = offset & 7 < 4;
+            let right = offset < TILE_SIZE / 2;
             g.state.drift = if right { 1 } else { -1 };
             g.state.age = u8::from(right);
             g.state.set_action(Action::Fall);
@@ -330,7 +349,7 @@ fn land(g: &mut Game, jumping: bool) {
 }
 
 fn over_lift(g: &mut Game, jumping: bool) -> bool {
-    let left = g.state.lift_x.wrapping_sub(1);
+    let left = g.state.lift.x.wrapping_sub(1);
     g.cycles += 12;
     if left >= g.state.x {
         g.cycles += 1;
@@ -359,7 +378,7 @@ fn board_lift(g: &mut Game) -> bool {
         g.state.work[1] = target;
     }
     for (slot, charge) in [(0, 28), (1, 8)] {
-        let y = g.state.lift_y[slot];
+        let y = g.state.lift.y[slot];
         g.cycles += charge;
         if y == feet {
             g.cycles += 1;
@@ -373,7 +392,7 @@ fn board_lift(g: &mut Game) -> bool {
                 continue;
             }
         }
-        let moving = slot == g.state.moving_lift();
+        let moving = slot == g.state.lift.moving_slot();
         g.cycles += 30 + if moving { 4 } else { 1 } + if slot == 0 { 3 } else { 0 };
         g.state.dy = y.wrapping_sub(feet).wrapping_add(1 + u8::from(moving)) as i8;
         g.state.age = 0;
@@ -457,16 +476,15 @@ fn ride(g: &mut Game) {
 }
 
 fn advance_player(g: &mut Game) {
-    snapshot!(g, a = g.state.sprite);
+    snapshot!(g, a = g.state.player_sprite());
     traced!(8575, draw_player(g));
     g.cycles += 76;
     fn advance_axis(pixel: &mut u8, tile: &mut u8, offset: &mut u8, delta: i8) -> u64 {
         *pixel = pixel.wrapping_add_signed(delta);
-        let next = offset.wrapping_add_signed(delta);
-        *offset = next & 7;
-        let (new_tile, crossings) = shifted_tile(*tile, next);
-        *tile = new_tile;
-        2 + 4 * crossings
+        let next = shifted_tile(*tile, *offset, delta);
+        *offset = next.offset;
+        *tile = next.tile;
+        2 + 4 * next.crossings
     }
 
     let player = &mut *g.state;
@@ -482,26 +500,22 @@ fn advance_player(g: &mut Game) {
         &mut player.offset_y,
         player.dy,
     );
-    let (pose, offset) = match g.state.facing() {
-        Facing::Front => (12, g.state.offset_y),
-        Facing::Right => (6, g.state.offset_x),
-        Facing::Left => (9, g.state.offset_x),
+    let facing = g.state.facing();
+    let offset = match facing {
+        Facing::Front => g.state.offset_y,
+        Facing::Right | Facing::Left => g.state.offset_x,
     };
     #[cfg(test)]
     {
-        g.state.index = pose;
+        g.state.index = super::PlayerPose::at(facing, offset, false).sprite();
         g.state.value = 2;
     }
     let climbing = g.state.action() == Action::Climb;
     let moving = if climbing { g.state.dy } else { g.state.dx } != 0;
-    g.cycles += timing::player_pose(g.state.facing(), offset, climbing, moving);
-    let frame = if moving {
-        [0, 1, 0, 2][usize::from(offset / 2)]
-    } else {
-        0
-    };
-    snapshot!(g, a = pose + frame);
-    g.state.sprite = pose + frame;
+    g.cycles += timing::player_pose(facing, offset, climbing, moving);
+    let pose = super::PlayerPose::at(facing, offset, moving);
+    snapshot!(g, a = pose.sprite());
+    g.state.set_pose(pose);
     traced!(8692, draw_player(g));
 }
 
@@ -521,10 +535,10 @@ fn check_pickup(g: &mut Game) -> Phase {
     );
     #[cfg(test)]
     {
-        g.state.index = cell.0;
+        g.state.index = cell.byte();
     }
     g.cycles += 31;
-    let Some(kind) = cell.pickup() else {
+    let Tile::Item(kind, _) = cell else {
         snapshot!(g, a = g.nz(0));
         g.cycles += 7;
         return g.transition(PlayFootstep, 0);
@@ -539,7 +553,7 @@ fn check_pickup(g: &mut Game) -> Phase {
         g.state.pickup_note[4] = pitch;
     }
     g.request = Request::Sound(Note {
-        channel: 16,
+        channel: Note::IMMEDIATE_NOISE,
         envelope: 3,
         pitch,
         duration: 4,
@@ -556,8 +570,10 @@ fn check_pickup(g: &mut Game) -> Phase {
 
 pub(super) fn collect(g: &mut Game, kind: Pickup) -> Phase {
     let (x, y) = g.state.pickup_position();
-    let cell = g.state.board[(x, y)];
-    g.state.active_record_mut().collect(kind, cell.item_index());
+    let Tile::Item(_, index) = g.state.board.tile(x, y) else {
+        unreachable!("pickup remains on the board until its sound completes")
+    };
+    g.state.active_record_mut().collect(kind, index);
     snapshot!(g, x = x, y = g.state.value);
     g.cycles += 37;
     if kind == Pickup::Grain {

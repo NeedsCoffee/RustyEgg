@@ -10,6 +10,7 @@ use super::scores::draw_digit;
 use super::select_sprite;
 use super::sprite::xor_sprite;
 use super::{Pickup, Tile};
+use crate::game::state::SpriteColour;
 
 pub(super) fn draw_level(g: &mut Game) {
     g.emit(
@@ -42,7 +43,11 @@ pub(super) fn draw_level(g: &mut Game) {
     g.state.board.clear();
     g.cycles += 3944;
     for ladder in [false, true] {
-        g.state.colour = if ladder { 8 } else { 10 };
+        g.state.colour = if ladder {
+            SpriteColour::MAGENTA
+        } else {
+            SpriteColour::GREEN
+        };
         let spans = if ladder {
             layout.ladders
         } else {
@@ -62,12 +67,12 @@ pub(super) fn draw_level(g: &mut Game) {
                         y,
                     );
                     g.cycles += 42;
-                    if cell != Tile::EMPTY {
+                    if let Some(sprite) = cell.terrain_sprite() {
                         // Erase the platform under a ladder before drawing it.
-                        g.state.colour = 10;
+                        g.state.colour = SpriteColour::GREEN;
                         snapshot!(g, x = x);
-                        traced!(7127, draw_tile(g, x, y, cell.0));
-                        g.state.colour = 8;
+                        traced!(7127, draw_tile(g, x, y, sprite));
+                        g.state.colour = SpriteColour::MAGENTA;
                         snapshot!(g, a = 1);
                         g.cycles += 21;
                     } else {
@@ -83,7 +88,7 @@ pub(super) fn draw_level(g: &mut Game) {
                     snapshot!(g, a = 2, y = y);
                 } else {
                     snapshot!(g, a = 1);
-                    traced!(7064, store_tile(g, x, y, Tile::PLATFORM));
+                    traced!(7064, store_tile(g, x, y, Tile::Platform));
                     g.cycles += 23;
                 }
                 snapshot!(g, x = x);
@@ -105,7 +110,7 @@ pub(super) fn draw_level(g: &mut Game) {
         }
     }
     if let Some(lift) = layout.lift {
-        g.state.lift_x = lift * 8;
+        g.state.lift.x = lift * super::Board::TILE_SIZE;
         g.cycles += 27;
     } else {
         g.cycles += 7;
@@ -137,8 +142,8 @@ pub(super) fn draw_level(g: &mut Game) {
                 g.cycles += 1;
                 continue;
             }
-            let tile = Tile::item(kind, i);
-            snapshot!(g, x = x, y = y, a = tile.0);
+            let tile = Tile::Item(kind, i);
+            snapshot!(g, x = x, y = y, a = tile.byte());
             traced!(if grain { 7296 } else { 7227 }, store_tile(g, x, y, tile));
             snapshot!(g, x = x, y = y, a = sprite);
             traced!(call + 9, draw_tile(g, x, y, sprite));
@@ -161,10 +166,10 @@ pub(super) fn draw_level(g: &mut Game) {
     {
         g.state.value = layout.original_bytes().len() as u8 - 11;
     }
-    g.state.colour = 32;
+    g.state.colour = SpriteColour::ALT_YELLOW;
     snapshot!(g, x = 0, y = 220);
     let position = traced!(7326, pixel_position(g, 0, 220));
-    let released = g.state.duck_released();
+    let released = g.state.duck.released();
     snapshot!(g, a = 19 + u8::from(released));
     let image = traced!(7337, select_sprite(g, 19 + u8::from(released)));
     traced!(7340, xor_sprite(g, position, image));
@@ -202,7 +207,7 @@ fn hud_digit(g: &mut Game, x: u8, digit: u8, #[cfg(test)] call: u16) {
 }
 fn draw_hud(g: &mut Game) {
     let player = g.state.player;
-    g.state.colour = 8;
+    g.state.colour = SpriteColour::MAGENTA;
     stamp(
         g,
         0,
@@ -233,7 +238,7 @@ fn draw_hud(g: &mut Game) {
     {
         g.state.index = count;
     }
-    g.state.colour = 8;
+    g.state.colour = SpriteColour::MAGENTA;
     stamp(
         g,
         0,
@@ -352,7 +357,7 @@ fn player_panel(g: &mut Game, player: u8) {
     let start = 27 + player * 34;
     #[cfg(test)]
     let record = player * 64;
-    g.state.colour = 8;
+    g.state.colour = SpriteColour::MAGENTA;
     for i in 0..6 {
         snapshot!(
             g,
@@ -376,7 +381,7 @@ fn player_panel(g: &mut Game, player: u8) {
             .work
             .copy_from_slice(&[start, start + 31, record + 8, 0]);
     }
-    g.state.colour = 32;
+    g.state.colour = SpriteColour::ALT_YELLOW;
     snapshot!(g, x = player);
     let lives = g.state.lives(player);
     snapshot!(g, a = g.nz(lives));
@@ -435,7 +440,7 @@ pub(super) fn title_screen(g: &mut Game) {
     g.cycles += 26;
 }
 pub(super) fn draw_title(g: &mut Game) {
-    g.state.colour = 2;
+    g.state.colour = SpriteColour::YELLOW;
     for (i, letter) in [48, 49, 50, 48, 51, 52, 53, 53, 54, 54]
         .into_iter()
         .enumerate()
@@ -495,7 +500,7 @@ pub(super) fn award_life(g: &mut Game) {
     g.cycles += 32;
 }
 pub(super) fn draw_life(g: &mut Game) {
-    g.state.colour = 32;
+    g.state.colour = SpriteColour::ALT_YELLOW;
     snapshot!(
         g,
         x = g.state.player,

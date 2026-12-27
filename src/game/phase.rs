@@ -159,13 +159,29 @@ pub(super) enum Phase {
 #[cfg(test)]
 include!("phase_trace.rs");
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum DemoScreen {
+    #[default]
+    Scores,
+    Keys,
+}
+
+impl DemoScreen {
+    pub(super) fn resume(self) -> Phase {
+        match self {
+            Self::Scores => Phase::ScoreDemo,
+            Self::Keys => Phase::KeyDemo,
+        }
+    }
+}
+
 // Only operations with multiple possible destinations need runtime state.
 // Each can be pending at most once, even when a demo pauses for sound or input.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Pending {
     pub(super) host: Option<Phase>,
     pub(super) menu: Option<Phase>,
-    pub(super) demo: Option<Phase>,
+    pub(super) demo: DemoScreen,
     pub(super) spawn: Option<Phase>,
     pub(super) prompt_index: usize,
     pub(super) control_index: usize,
@@ -179,7 +195,14 @@ impl Pending {
         use Phase::*;
         let slot = match next {
             ScoreWait | ScoreDemoWait | KeyWait | KeyDemoWait => &mut self.menu,
-            ScoreDemo | KeyDemo => &mut self.demo,
+            ScoreDemo | KeyDemo => {
+                self.demo = if next == ScoreDemo {
+                    DemoScreen::Scores
+                } else {
+                    DemoScreen::Keys
+                };
+                return;
+            }
             ClearEscape | EndDemo => &mut self.spawn,
             SaveUp | SaveDown | SaveLeft | SaveRight | SaveJump => {
                 self.prompt_index = match next {

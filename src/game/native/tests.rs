@@ -240,14 +240,14 @@ fn menu_delay_respects_frame_boundaries() {
 fn collision_edges_and_wrapped_coordinates_match() {
     let mut game = Game::boot();
     game.state.hen_count = 1;
-    game.state.duck_free = 1;
+    game.state.duck.set_released(true);
     for x in [0u8, 72, 255] {
         game.state.x = x;
         for y in [0u8, 1, 4, 5, 128, 255] {
             for dx in [-10i8, -9, -6, -5, 1, 2, 5, 6] {
                 let bird_x = x.wrapping_add_signed(dx);
-                game.state.duck_x = bird_x;
-                game.state.duck_y = y;
+                game.state.duck.x = bird_x;
+                game.state.duck.y = y;
                 game.state.set_hen(
                     0,
                     Hen {

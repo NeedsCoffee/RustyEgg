@@ -8,6 +8,7 @@ use super::{
     assets::{Caption, DEATH_NOTES, LAYOUTS, PALETTE, SPRITES, Sprite},
     board::{Board, Pickup, Tile},
     hen::{Direction, Hen, HenPhase},
+    player::PlayerPose,
     schedule::Update,
     state::{Action, Facing},
 };
@@ -33,8 +34,8 @@ macro_rules! traced {
 
 // At the bottom edge the BBC game offsets a wrapped probe by one extra pixel.
 fn probe_height(y: u8, offset: u8) -> u8 {
-    let (height, wrapped) = y.overflowing_sub(offset);
-    height.wrapping_sub(u8::from(wrapped))
+    y.checked_sub(offset)
+        .unwrap_or_else(|| u8::MAX - (offset - y))
 }
 
 mod actors;
@@ -174,7 +175,7 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
         EndMovementSound => g.transition(UpdateActors, 6),
         CommitScore => g.transition(ShowRanking, 6),
         EndDemo => {
-            let next = g.pending.demo.take().expect("demo screen");
+            let next = std::mem::take(&mut g.pending.demo).resume();
             g.transition(next, 6)
         }
         CollectEgg => collect(g, Pickup::Egg),

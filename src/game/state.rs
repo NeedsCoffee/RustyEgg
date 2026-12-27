@@ -1,8 +1,14 @@
 //! Live gameplay state. Only the differential tests need the original byte layout.
+use super::actors::{Duck, Lift};
 #[cfg(test)]
 use super::hen::{Direction, HenPhase};
 use super::{
-    Ranking, Score, board::Board, hen::Hen, input::Controls, player::PlayerRecord, rng::GameRng,
+    Ranking, Score,
+    board::Board,
+    hen::Hen,
+    input::Controls,
+    player::{PlayerPose, PlayerRecord},
+    rng::GameRng,
     schedule::Schedule,
 };
 use bytemuck::Zeroable;
@@ -41,17 +47,7 @@ pub(super) struct GameState {
     #[cfg(test)]
     pub(super) levels: [u8; 4],
     pub(super) score: Score,
-    pub(super) duck_x: u8,
-    pub(super) duck_y: u8,
-    pub(super) duck_dx: i8,
-    pub(super) duck_dy: i8,
-    pub(super) duck_pose: u8,
-    #[cfg(not(test))]
-    pub(super) duck_free: bool,
-    #[cfg(test)]
-    pub(super) duck_free: u8,
-    pub(super) hen_index: u8,
-    pub(super) last_hen: u8,
+    pub(super) duck: Duck,
     pub(super) schedule: Schedule,
     pub(super) eggs: u8,
     pub(super) bonus: [u8; 3],
@@ -72,7 +68,10 @@ pub(super) struct GameState {
     pub(super) offset_y: u8,
     pub(super) dx: i8,
     pub(super) dy: i8,
-    pub(super) sprite: u8,
+    #[cfg(test)]
+    sprite: u8,
+    #[cfg(not(test))]
+    pose: PlayerPose,
     #[cfg(not(test))]
     action: Action,
     #[cfg(test)]
@@ -104,18 +103,13 @@ pub(super) struct GameState {
     #[cfg(test)]
     pub(super) grain_count: u8,
     pub(super) hen_count: u8,
-    pub(super) lift_x: u8,
-    pub(super) lift_y: [u8; 2],
-    #[cfg(not(test))]
-    pub(super) second_lift: bool,
-    #[cfg(test)]
-    pub(super) second_lift: u8,
+    pub(super) lift: Lift,
     pub(super) layout: u8,
     pub(super) player: u8,
     pub(super) player_count: u8,
     pub(super) active_players: u8,
     pub(super) input: Controls,
-    pub(super) bindings: [u8; 5],
+    pub(super) bindings: super::input::Bindings,
     pub(super) rng: GameRng,
     #[cfg(test)]
     pub(super) reserved: [u8; 6],
@@ -139,7 +133,7 @@ pub(super) struct GameState {
     pub(super) stride: u8,
     #[cfg(test)]
     pub(super) padding: [u8; 4],
-    pub(super) colour: u8,
+    pub(super) colour: SpriteColour,
     #[cfg(test)]
     pub(super) input_mask: u8,
     #[cfg(test)]
@@ -167,7 +161,7 @@ pub(super) struct GameState {
     pub(super) rankings: [Ranking; 10],
     #[cfg(test)]
     pub(super) spare: [u8; 48],
-    pub(super) records: [PlayerRecord; 4],
+    pub(super) records: [PlayerRecord; GameState::PLAYER_SLOTS as usize],
     pub(super) board: Board,
     // Three eight-byte MOS sound blocks are mutable game assets.
     #[cfg(test)]
@@ -213,16 +207,29 @@ impl std::ops::DerefMut for GameState {
 }
 
 impl GameState {
-    pub(super) fn duck_released(&self) -> bool {
+    pub(super) fn player_sprite(&self) -> u8 {
         #[cfg(test)]
         {
-            self.duck_free != 0
+            self.sprite
         }
         #[cfg(not(test))]
         {
-            self.duck_free
+            self.pose.sprite()
         }
     }
+
+    pub(super) fn set_pose(&mut self, pose: PlayerPose) {
+        #[cfg(test)]
+        {
+            self.sprite = pose.sprite();
+        }
+        #[cfg(not(test))]
+        {
+            self.pose = pose;
+        }
+    }
+
+    pub(super) const PLAYER_SLOTS: u8 = 4;
 
     pub(super) fn bonus_finished(&self) -> bool {
         #[cfg(test)]
@@ -232,17 +239,6 @@ impl GameState {
         #[cfg(not(test))]
         {
             self.bonus_done
-        }
-    }
-
-    pub(super) fn moving_lift(&self) -> usize {
-        #[cfg(test)]
-        {
-            usize::from(self.second_lift != 0)
-        }
-        #[cfg(not(test))]
-        {
-            usize::from(self.second_lift)
         }
     }
 
@@ -286,7 +282,7 @@ impl GameState {
                 col: self.hen_bytes[2][index],
                 row: self.hen_bytes[3][index],
                 phase: HenPhase::from_byte(self.hen_bytes[4][index]),
-                pose: self.hen_bytes[5][index],
+                pose: super::hen::HenPose::ALL[usize::from(self.hen_bytes[5][index])],
                 direction: match self.hen_bytes[6][index] {
                     0 => Direction::Idle,
                     bit => Direction::from_bit(bit).expect("invalid hen direction"),
@@ -307,7 +303,7 @@ impl GameState {
             self.hen_bytes[2][index] = hen.col;
             self.hen_bytes[3][index] = hen.row;
             self.hen_bytes[4][index] = hen.phase as u8;
-            self.hen_bytes[5][index] = hen.pose;
+            self.hen_bytes[5][index] = hen.pose as u8;
             self.hen_bytes[6][index] = hen.direction as u8;
         }
     }
@@ -479,5 +475,22 @@ impl GameState {
             self.tile_x,
             self.tile_y.wrapping_add(u8::from(self.offset_y >= 4)),
         )
+    }
+}
+
+// The two yellow inks look identical but XOR differently over other sprites.
+#[derive(Clone, Copy, PartialEq, Eq, bytemuck::Zeroable)]
+#[cfg_attr(test, repr(transparent), derive(bytemuck::Pod))]
+pub(super) struct SpriteColour(u8);
+
+impl SpriteColour {
+    pub(super) const YELLOW: Self = Self(2);
+    pub(super) const MAGENTA: Self = Self(8);
+    pub(super) const GREEN: Self = Self(10);
+    pub(super) const ALT_YELLOW: Self = Self(32);
+    pub(super) const CYAN: Self = Self(128);
+
+    pub(super) fn mask(self, pixel: usize) -> u8 {
+        self.0 >> (pixel % 2)
     }
 }

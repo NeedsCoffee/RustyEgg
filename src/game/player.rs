@@ -1,4 +1,4 @@
-use super::{Score, board::Pickup};
+use super::{Score, board::Pickup, state::Facing};
 use bytemuck::Zeroable;
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
@@ -48,5 +48,40 @@ impl PlayerRecord {
         {
             *flag = true;
         }
+    }
+}
+
+#[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum PlayerPose {
+    Right,
+    RightStep,
+    RightStride,
+    Left,
+    LeftStep,
+    LeftStride,
+    Front,
+    ClimbStep,
+    ClimbStride,
+}
+
+impl PlayerPose {
+    pub(super) fn at(facing: Facing, offset: u8, moving: bool) -> Self {
+        use PlayerPose::*;
+        let (rest, step, stride) = match facing {
+            Facing::Right => (Right, RightStep, RightStride),
+            Facing::Left => (Left, LeftStep, LeftStride),
+            Facing::Front => (Front, ClimbStep, ClimbStride),
+        };
+        match (moving, offset) {
+            (true, 2..=3) => step,
+            (true, 6..=7) => stride,
+            _ => rest,
+        }
+    }
+
+    pub(super) fn sprite(self) -> u8 {
+        const FIRST_PLAYER: u8 = 6;
+        FIRST_PLAYER + self as u8
     }
 }

@@ -1,7 +1,7 @@
 use super::Game;
 use super::Phase::{self, *};
 use super::actors::{animate_lift, collisions, update_birds};
-use super::requests::poll_key;
+use super::requests::{FixedKey, poll_key};
 use super::stages::award_life;
 
 pub(super) fn read_clock(g: &mut Game) -> Phase {
@@ -26,7 +26,7 @@ pub(super) fn poll_pause(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(Move);
     g.cycles += 6;
-    poll_key(g, 171, CheckPause)
+    poll_key(g, FixedKey::Pause, CheckPause)
 }
 
 pub(super) fn move_player(g: &mut Game) -> Phase {

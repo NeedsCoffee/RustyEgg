@@ -44,7 +44,7 @@ pub(super) struct Hen {
     pub(super) col: u8,
     pub(super) row: u8,
     pub(super) phase: HenPhase,
-    pub(super) pose: u8,
+    pub(super) pose: HenPose,
     pub(super) direction: Direction,
 }
 
@@ -81,5 +81,79 @@ impl HenPhase {
             16 => Self::RaiseHead,
             _ => panic!("unknown hen phase {value}"),
         }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
+#[repr(u8)]
+pub(super) enum HenPose {
+    #[default]
+    Right,
+    StepRight,
+    Left,
+    StepLeft,
+    Climb,
+    ClimbStep,
+    HeadDownRight,
+    PeckRight,
+    HeadDownLeft,
+    PeckLeft,
+}
+
+impl HenPose {
+    #[cfg(test)]
+    pub(super) const ALL: [Self; 10] = [
+        Self::Right,
+        Self::StepRight,
+        Self::Left,
+        Self::StepLeft,
+        Self::Climb,
+        Self::ClimbStep,
+        Self::HeadDownRight,
+        Self::PeckRight,
+        Self::HeadDownLeft,
+        Self::PeckLeft,
+    ];
+
+    pub(super) fn sprite(self) -> u8 {
+        const FIRST_HEN: u8 = 21;
+        FIRST_HEN + self as u8
+    }
+
+    pub(super) fn extends_left(self) -> bool {
+        matches!(self, Self::HeadDownLeft | Self::PeckLeft)
+    }
+}
+
+impl Hen {
+    pub(super) fn step(&mut self) {
+        use HenPose::*;
+        let (pixel, tile, step, standing, walking) = match self.direction {
+            Direction::Left => (&mut self.x, &mut self.col, -1, Left, StepLeft),
+            Direction::Right => (&mut self.x, &mut self.col, 1, Right, StepRight),
+            Direction::Up => (&mut self.y, &mut self.row, 1, Climb, ClimbStep),
+            Direction::Down | Direction::Idle => (&mut self.y, &mut self.row, -1, Climb, ClimbStep),
+        };
+        *pixel = pixel.wrapping_add_signed(step * 4);
+        if self.phase == HenPhase::HalfStep {
+            *tile = tile.wrapping_add_signed(step);
+            self.pose = standing;
+        } else {
+            self.pose = walking;
+        }
+        self.phase = self.phase.next();
+    }
+
+    pub(super) fn peck(&mut self) {
+        use HenPose::*;
+        self.phase = self.phase.next();
+        self.pose = match (self.direction, self.phase) {
+            (Direction::Left, HenPhase::Choose) => Left,
+            (_, HenPhase::Choose) => Right,
+            (Direction::Left, HenPhase::Peck) => PeckLeft,
+            (_, HenPhase::Peck) => PeckRight,
+            (Direction::Left, _) => HeadDownLeft,
+            _ => HeadDownRight,
+        };
     }
 }

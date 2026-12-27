@@ -12,9 +12,23 @@ pub(super) fn await_host(g: &mut Game, request: Phase, next: Phase, cycles: u64)
     g.cycles += cycles;
     request
 }
-pub(super) fn poll_key(g: &mut Game, key: u8, next: Phase) -> Phase {
-    g.request = Request::Key(!key);
-    snapshot!(g, x = key, y = 255, a = g.nz(129));
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(super) enum FixedKey {
+    One = 0x30,
+    Two = 0x31,
+    Three = 0x11,
+    Four = 0x12,
+    Start = 0x51,
+    Redefine = 0x46,
+    Pause = 0x54,
+    Escape = 0x70,
+}
+
+pub(super) fn poll_key(g: &mut Game, key: FixedKey, next: Phase) -> Phase {
+    g.request = Request::Key(key as u8);
+    snapshot!(g, x = !(key as u8), y = 255, a = g.nz(129));
     await_host(g, KeyboardRequest, next, 12)
 }
 pub(super) fn sound(g: &mut Game, note: Note, next: Phase) -> Phase {

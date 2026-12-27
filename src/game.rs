@@ -95,6 +95,7 @@ pub struct Game {
     prompt_wait: u8,
     pub ticks: usize,
 }
+mod actors;
 mod assets;
 mod board;
 mod hen;
@@ -123,11 +124,18 @@ pub struct Note {
     pub duration: u8,
 }
 impl Note {
+    // BBC SOUND combines the channel number and queue policy in one byte.
+    const CHANNEL_MASK: u8 = 0b11;
+    const FLUSH_QUEUE: u8 = 1 << 4;
+    const QUEUED_TONE: u8 = 3;
+    const IMMEDIATE_TONE: u8 = Self::QUEUED_TONE | Self::FLUSH_QUEUE;
+    const IMMEDIATE_NOISE: u8 = Self::FLUSH_QUEUE;
+
     pub fn voice(self) -> usize {
-        3 - usize::from(self.channel & 3)
+        3 - usize::from(self.channel & Self::CHANNEL_MASK)
     }
     pub fn flushes_queue(self) -> bool {
-        self.channel & 16 != 0
+        self.channel & Self::FLUSH_QUEUE != 0
     }
 
     pub fn command(self) -> [u8; 8] {
@@ -280,12 +288,16 @@ impl Game {
             .unwrap_or_default()
     }
     pub fn binding(&self, index: usize) -> u8 {
-        !self.state.bindings[index]
+        self.state.bindings.key(index)
     }
     pub fn boot() -> Self {
         let mut state = bytemuck::allocation::zeroed_box::<GameState>();
         #[cfg(test)]
         state[..0x3000].copy_from_slice(include_bytes!("../assets/data.bin"));
+        #[cfg(not(test))]
+        {
+            state.bindings = [u8::MAX; 5].into();
+        }
         state.drift = 8;
         // A hen-free round retains the initial horizontal positions.
         for (index, x) in [10, 9].into_iter().enumerate() {
@@ -368,8 +380,7 @@ impl Game {
         self.initial_keys = Some(keys);
     }
     pub fn take_completed_keys(&mut self) -> Option<[u8; 5]> {
-        std::mem::take(&mut self.keys_changed)
-            .then(|| std::array::from_fn(|i| !self.state.bindings[i]))
+        std::mem::take(&mut self.keys_changed).then(|| self.state.bindings.keys())
     }
     pub fn restore_scores_on_boot(&mut self, scores: HighScores) {
         self.initial_scores = Some(scores);
@@ -520,6 +531,7 @@ impl Game {
         if v.len() < len {
             return;
         }
+        let coord = |i: usize| usize::from(u16::from_le_bytes([v[i], v[i + 1]]));
         match v[0] {
             22 | 26 => {
                 self.bounds = (0, 0, 159, 255);
@@ -528,7 +540,6 @@ impl Game {
                 }
             }
             24 => {
-                let coord = |i| u16::from_le_bytes([v[i], v[i + 1]]) as usize;
                 self.bounds = (
                     coord(1) / 8,
                     255 - coord(7) / 4,
@@ -546,12 +557,7 @@ impl Game {
                 }
             }
             18 => self.ink = v[2],
-            25 => {
-                self.cursor = (
-                    (v[2] as usize + 256 * v[3] as usize) / 8,
-                    255 - (v[4] as usize + 256 * v[5] as usize) / 4,
-                )
-            }
+            25 => self.cursor = (coord(2) / 8, 255 - coord(4) / 4),
             13 => self.cursor.0 = 0,
             10 => self.cursor.1 += 8,
             32..=127 => {
@@ -881,7 +887,7 @@ impl Game {
             if p == FirstEnvelope
                 && let Some(keys) = self.initial_keys.take()
             {
-                self.state.bindings = keys.map(|k| !k);
+                self.state.bindings = keys.into();
             }
             #[cfg(test)]
             if REFERENCE && p == SaveJump {

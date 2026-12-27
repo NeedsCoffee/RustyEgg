@@ -1,10 +1,11 @@
+use super::super::{input::Bindings, phase::DemoScreen};
 use super::Caption;
 use super::Game;
 use super::PALETTE;
 use super::Phase::{self, *};
 use super::drawing::draw_caption;
 use super::players::random_byte;
-use super::requests::{await_host, poll_key, wait};
+use super::requests::{FixedKey, await_host, poll_key, wait};
 use super::scores::{seed_scores, show_scores};
 use super::stages::{draw_level, draw_title, initialise_players, instructions, title_screen};
 
@@ -30,7 +31,7 @@ pub(super) fn initialise(g: &mut Game) -> Phase {
             byte,
         );
     }
-    g.state.bindings.copy_from_slice(&[152, 153, 158, 190, 157]);
+    g.state.bindings = Bindings::DEFAULT_KEYS.into();
     traced!(11071, seed_scores(g));
     g.cycles += 63;
     FirstEnvelope
@@ -99,15 +100,15 @@ pub(super) fn start_timeout(g: &mut Game) -> Phase {
 }
 
 pub(super) fn poll_players(g: &mut Game) -> Phase {
-    poll_key(g, 207, OnePlayer)
+    poll_key(g, FixedKey::One, OnePlayer)
 }
 
 pub(super) fn check_player_count(g: &mut Game, phase: Phase) -> Phase {
     snapshot!(g, c = true);
     let (number, following) = match phase {
-        OnePlayer => (1, Some((206, TwoPlayers))),
-        TwoPlayers => (2, Some((238, ThreePlayers))),
-        ThreePlayers => (3, Some((237, FourPlayers))),
+        OnePlayer => (1, Some((FixedKey::Two, TwoPlayers))),
+        TwoPlayers => (2, Some((FixedKey::Three, ThreePlayers))),
+        ThreePlayers => (3, Some((FixedKey::Four, FourPlayers))),
         _ => (4, None),
     };
     if std::mem::take(&mut g.key_pressed) {
@@ -142,10 +143,13 @@ pub(super) fn check_player_count(g: &mut Game, phase: Phase) -> Phase {
         g.cycles += 1;
         return PollPlayers;
     }
-    let _discarded = g.transition(AnnouncePlayer, 0);
     #[cfg(test)]
-    let high = ((_discarded.address() - 1) >> 8) as u8;
-    snapshot!(g, a = g.nz(high));
+    {
+        // The original timeout discards the player announcement return address.
+        let discarded = g.transition(AnnouncePlayer, 0);
+        let high = ((discarded.address() - 1) >> 8) as u8;
+        g.a = g.nz(high);
+    }
     g.cycles += 11;
     Attract
 }
@@ -247,14 +251,13 @@ pub(super) fn wait_for_start(g: &mut Game, phase: Phase) -> Phase {
             HighScores
         }
         _ => {
-            let next = if phase == ScoreWait {
-                ScoreDemo
+            g.pending.demo = if phase == ScoreWait {
+                DemoScreen::Scores
             } else {
-                KeyDemo
+                DemoScreen::Keys
             };
-            g.pending.demo = Some(next);
             #[cfg(test)]
-            g.trace_call(next);
+            g.trace_call(g.pending.demo.resume());
             g.cycles += 13;
             Demo
         }
@@ -262,7 +265,7 @@ pub(super) fn wait_for_start(g: &mut Game, phase: Phase) -> Phase {
 }
 
 pub(super) fn demo(g: &mut Game) -> Phase {
-    g.state.level = traced!(11464, random_byte(g)) & 7;
+    g.state.level = traced!(11464, random_byte(g)) % super::LAYOUTS.len() as u8;
     g.state.layout = g.state.level;
     traced!(11475, draw_level(g));
     let next = EndDemo;
@@ -277,7 +280,7 @@ pub(super) fn check_start(g: &mut Game) -> Phase {
     snapshot!(g, c = true);
     if !std::mem::take(&mut g.key_pressed) {
         g.cycles += 5;
-        return poll_key(g, 185, CheckRedefine);
+        return poll_key(g, FixedKey::Redefine, CheckRedefine);
     }
     g.attract_wait = 0;
     g.exit_attract_mode();
@@ -308,7 +311,7 @@ pub(super) fn menu_input(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(StartDelay);
     g.cycles += 6;
-    poll_key(g, 174, CheckStart)
+    poll_key(g, FixedKey::Start, CheckStart)
 }
 
 pub(super) fn start_delay(g: &mut Game) -> Phase {

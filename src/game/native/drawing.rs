@@ -111,14 +111,14 @@ pub(super) fn key_label(g: &mut Game, code: u8) {
     g.cycles += 9;
 }
 
-fn bound_key(g: &mut Game, binding: u8) {
+fn bound_key(g: &mut Game, code: u8) {
     snapshot!(g, x = !g.a);
     #[cfg(test)]
     {
-        g.state.index = !binding;
+        g.state.index = code;
     }
     g.cycles += 10;
-    key_label(g, !binding);
+    key_label(g, code);
 }
 pub(super) const KEY_PROMPTS: [(usize, Caption); 5] = [
     (3, Caption::Up),
@@ -144,8 +144,9 @@ pub(super) fn show_bindings(g: &mut Game) {
             call,
             label,
         );
-        snapshot!(g, a = g.state.bindings[slot]);
-        traced!(call + 5, bound_key(g, g.state.bindings[slot]));
+        let code = g.binding(slot);
+        snapshot!(g, a = !code);
+        traced!(call + 5, bound_key(g, code));
     }
     draw_caption(
         g,
@@ -181,10 +182,11 @@ pub(super) fn draw_tile(g: &mut Game, x: u8, y: u8, sprite: u8) {
         g.x = (g.x << 3) | ((g.x >> 6) & 3);
         g.y = (g.y << 3) | 7;
     }
-    let position = traced!(
-        6685,
-        pixel_position(g, (x << 3) | ((x >> 6) & 3), (y << 3) | 7)
-    );
+    let size = super::Board::TILE_SIZE;
+    // Off-board columns retain the two high bits folded into the pixel offset.
+    let left = x.wrapping_mul(size) + x / 64;
+    let top = y.wrapping_mul(size) + (size - 1);
+    let position = traced!(6685, pixel_position(g, left, top));
     #[cfg(test)]
     {
         g.pop();

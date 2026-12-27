@@ -1,0 +1,141 @@
+use bytemuck::Zeroable;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
+#[repr(u8)]
+pub(super) enum DuckPose {
+    #[default]
+    Right,
+    RightFlap,
+    Left,
+    LeftFlap,
+}
+
+impl DuckPose {
+    pub(super) fn faces_right(self) -> bool {
+        matches!(self, Self::Right | Self::RightFlap)
+    }
+
+    pub(super) fn flap(self, right: bool) -> Self {
+        match (right, self) {
+            (true, Self::Right | Self::Left) => Self::RightFlap,
+            (false, Self::Right | Self::Left) => Self::LeftFlap,
+            (true, _) => Self::Right,
+            (false, _) => Self::Left,
+        }
+    }
+
+    pub(super) fn sprite(self) -> u8 {
+        const FIRST_DUCK: u8 = 15;
+        FIRST_DUCK + self as u8
+    }
+}
+
+#[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
+pub(super) struct Duck {
+    pub(super) x: u8,
+    pub(super) y: u8,
+    pub(super) dx: i8,
+    pub(super) dy: i8,
+    #[cfg(test)]
+    pub(super) pose: u8,
+    #[cfg(not(test))]
+    pose: DuckPose,
+    #[cfg(test)]
+    pub(super) free: u8,
+    #[cfg(not(test))]
+    free: bool,
+}
+
+impl Duck {
+    pub(super) fn spawn(&mut self) {
+        *self = Self {
+            x: 4,
+            y: 204,
+            free: self.free,
+            ..Self::default()
+        };
+    }
+
+    pub(super) fn set_released(&mut self, released: bool) {
+        #[cfg(test)]
+        {
+            self.free = u8::from(released);
+        }
+        #[cfg(not(test))]
+        {
+            self.free = released;
+        }
+    }
+
+    pub(super) fn released(self) -> bool {
+        #[cfg(test)]
+        {
+            self.free != 0
+        }
+        #[cfg(not(test))]
+        {
+            self.free
+        }
+    }
+
+    pub(super) fn pose(self) -> DuckPose {
+        #[cfg(test)]
+        {
+            use DuckPose::*;
+            [Right, RightFlap, Left, LeftFlap][usize::from(self.pose)]
+        }
+        #[cfg(not(test))]
+        {
+            self.pose
+        }
+    }
+
+    pub(super) fn advance(&mut self, right: bool) {
+        self.x = self.x.wrapping_add_signed(self.dx);
+        self.y = self.y.wrapping_add_signed(self.dy);
+        let pose = self.pose().flap(right);
+        #[cfg(test)]
+        {
+            self.pose = pose as u8;
+        }
+        #[cfg(not(test))]
+        {
+            self.pose = pose;
+        }
+    }
+}
+
+#[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
+#[derive(Clone, Copy, PartialEq, Eq, Zeroable)]
+pub(super) struct Lift {
+    pub(super) x: u8,
+    pub(super) y: [u8; 2],
+    #[cfg(test)]
+    pub(super) second: u8,
+    #[cfg(not(test))]
+    second: bool,
+}
+
+impl Lift {
+    pub(super) fn reset(&mut self) {
+        self.y = [8, 90];
+        self.second = Default::default();
+    }
+
+    pub(super) fn moving_slot(self) -> usize {
+        #[cfg(test)]
+        {
+            usize::from(self.second != 0)
+        }
+        #[cfg(not(test))]
+        {
+            usize::from(self.second)
+        }
+    }
+
+    pub(super) fn advance(&mut self, height: u8) {
+        self.y[self.moving_slot()] = height;
+        self.second = !self.second;
+    }
+}

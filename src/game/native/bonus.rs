@@ -42,7 +42,7 @@ pub(super) fn award_bonus(g: &mut Game) -> Phase {
     sound(
         g,
         Note {
-            channel: 16,
+            channel: Note::IMMEDIATE_NOISE,
             envelope: 1,
             pitch: 4,
             duration: 1,

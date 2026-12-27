@@ -1,3 +1,4 @@
+use super::super::state::GameState;
 use super::Action;
 use super::Caption;
 use super::Game;
@@ -11,6 +12,7 @@ use super::requests::{await_host, wait};
 use super::select_sprite;
 use super::sprite::xor_sprite;
 use super::stages::{draw_level, draw_life};
+use crate::game::state::SpriteColour;
 
 pub(super) fn announce_player(g: &mut Game) -> Phase {
     draw_caption(
@@ -132,7 +134,8 @@ pub(super) fn retire_player(g: &mut Game) -> Phase {
 }
 
 pub(super) fn next_player(g: &mut Game) -> Phase {
-    let next = (g.state.player + 1) & 3;
+    // Inactive slots still consume a turn in the rotation.
+    let next = (g.state.player + 1) % GameState::PLAYER_SLOTS;
     g.state.player = next;
     if next >= g.state.player_count {
         g.cycles += 18;
@@ -150,7 +153,7 @@ pub(super) fn next_player(g: &mut Game) -> Phase {
 pub(super) fn place_player(g: &mut Game) -> Phase {
     g.state.x = 60;
     g.state.y = 32;
-    g.state.sprite = 6;
+    g.state.set_pose(super::PlayerPose::Right);
     snapshot!(g, a = 6);
     traced!(12090, draw_player(g));
     [g.state.tile_x, g.state.tile_y] = [7, 2];
@@ -164,28 +167,24 @@ pub(super) fn place_player(g: &mut Game) -> Phase {
 
 pub(super) fn spawn(g: &mut Game) -> Phase {
     if g.state.has_lift() {
-        g.state.lift_y = [8, 90];
-        g.state.second_lift = Default::default();
-        g.state.colour = 2;
+        g.state.lift.reset();
+        g.state.colour = SpriteColour::YELLOW;
         #[cfg(test)]
         let mut calls = [11956, 11971].into_iter();
-        for height in [8, 90] {
+        for height in g.state.lift.y {
             #[cfg(test)]
             let call = calls.next().unwrap();
             snapshot!(g, a = 5);
             let image = traced!(call, select_sprite(g, 5));
-            snapshot!(g, x = g.state.lift_x, y = height);
-            let position = traced!(call + 7, pixel_position(g, g.state.lift_x, height));
+            snapshot!(g, x = g.state.lift.x, y = height);
+            let position = traced!(call + 7, pixel_position(g, g.state.lift.x, height));
             traced!(call + 10, xor_sprite(g, position, image));
         }
         g.cycles += 77;
     } else {
         g.cycles += 6;
     }
-    [g.state.duck_x, g.state.duck_y] = [4, 204];
-    g.state.duck_dx = 0;
-    g.state.duck_dy = 0;
-    g.state.duck_pose = 0;
+    g.state.duck.spawn();
     snapshot!(g, a = 0);
     traced!(12000, draw_bird(g));
     let difficulty = g.state.difficulty;
@@ -206,10 +205,13 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
         g.state.set_hen(
             index,
             Hen {
-                x: hen.col << 3,
-                y: (hen.row << 3).wrapping_add(20),
+                x: hen.col.wrapping_mul(super::Board::TILE_SIZE),
+                y: hen
+                    .row
+                    .wrapping_mul(super::Board::TILE_SIZE)
+                    .wrapping_add(20),
                 phase: super::HenPhase::Choose,
-                pose: 0,
+                pose: Default::default(),
                 direction: super::Direction::Right,
                 ..hen
             },
