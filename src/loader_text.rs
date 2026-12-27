@@ -31,11 +31,11 @@ fn glyph(code: u8, line: usize, mosaic: bool) -> u16 {
     };
     let mut bits = row(line);
     if !mosaic {
-        let near = row(if line.is_multiple_of(2) {
-            line.wrapping_sub(1)
-        } else {
-            line + 1
-        });
+        let near = match line {
+            0 => 0,
+            even if even.is_multiple_of(2) => row(even - 1),
+            odd => row(odd + 1),
+        };
         bits |= ((bits >> 1) & near & !(near >> 1)) | ((bits << 1) & near & !(near << 1));
     }
     bits
@@ -46,17 +46,19 @@ fn cell(p: &mut [u32], x: usize, y: usize, code: u8, fg: u32, bg: u32, mosaic: b
     for i in 0..16 {
         let a = i * 3 / 4;
         let b = (i * 3 + 2) / 4;
+        let mask = (1 << a) | (1 << b);
         let mut c = 0;
-        if bits & ((1 << a) | (1 << b)) != 0 {
+        if bits & mask != 0 {
             c |= fg;
         }
-        if bits & ((1 << a) | (1 << b)) != ((1 << a) | (1 << b)) {
+        if bits & mask != mask {
             c |= bg;
         }
         p[(8 + y) * 640 + x + i] = color(c);
     }
 }
 
+const CHAIN_COMMAND: &[u8] = b">CLOSE_0:CHAIN \"CHUCKIE\"";
 const BOOT: [(usize, &[u8]); 8] = [
     (1, b"BBC Computer 32K"),
     (3, b"Acorn DFS"),
@@ -65,25 +67,61 @@ const BOOT: [(usize, &[u8]); 8] = [
     (8, b"BASIC"),
     (10, b">PAGE=&1900"),
     (11, b">*FX21"),
-    (12, b">CLOSE_0:CHAIN \"CHUCKIE\""),
+    (12, CHAIN_COMMAND),
 ];
+
+fn boot_field(row: usize, j: usize, y: usize) -> usize {
+    let start = match row {
+        1 | 3 => 0,
+        5 => 40,
+        7 if j == 0 => 40,
+        7 | 8 | 10 => 51,
+        11 if j == 0 => 51,
+        11 => 52,
+        12 if j == 23 && y < 8 => 53,
+        _ => 52,
+    };
+    start + ((start ^ y) & 1)
+}
+
+fn instruction_field(r: usize, j: usize, l: usize) -> usize {
+    match r {
+        24 => 1187,
+        6 => 1188,
+        7 | 9 | 10 => 1189,
+        11 if j < 5 || (j == 5 && l >= 6) || (j == 6 && l >= 12) => 1189,
+        11 | 13 | 14 => 1190,
+        15 if j < 9 || (j == 9 && l >= 10) => 1190,
+        _ => 1191,
+    }
+}
+
+fn paint_header(p: &mut [u32], row: usize, l: usize) {
+    for (col, chars) in [(5, [0xfe, 0xaf, 0xfd]), (33, [0xff, 0xaf, 0xa5])] {
+        for (j, ch) in chars.into_iter().enumerate() {
+            let c = match row {
+                1 => ch,
+                2 => [255, 252, 255][j],
+                _ => [255, 160, 255][j],
+            };
+            if col == 5 || j < 4 - row {
+                cell(p, (col + j) * 16 - 8, row * 20 + l, c, 5, 3, true);
+            }
+        }
+    }
+    if row == 2 {
+        for (j, &c) in b"Chuckie Egg".iter().enumerate() {
+            cell(p, 15 * 16 - 8 + j * 16, 40 + l, c, 3, 4, false);
+        }
+    }
+}
 
 pub fn boot(p: &mut [u32], t: usize) {
     let left = if t == 78 { 28 } else { 16 };
     for (row, text) in BOOT {
         for (j, &ch) in text.iter().enumerate() {
             for y in 0..20 {
-                let start = match row {
-                    1 | 3 => 0,
-                    5 => 40,
-                    7 if j == 0 => 40,
-                    7 | 8 | 10 => 51,
-                    11 if j == 0 => 51,
-                    11 => 52,
-                    12 if j == 23 && y < 8 => 53,
-                    _ => 52,
-                };
-                if t >= start + ((start ^ y) & 1) {
+                if t >= boot_field(row, j, y) {
                     cell(p, left + j * 16, row * 20 + y, ch, 7, 0, false);
                 }
             }
@@ -150,23 +188,7 @@ pub fn instructions(p: &mut [u32], t: usize) {
                     p[i + 40..i + end].fill(color(0));
                 }
                 if (1..=3).contains(&row) {
-                    for (col, chars) in [(5, [0xfe, 0xaf, 0xfd]), (33, [0xff, 0xaf, 0xa5])] {
-                        for (j, ch) in chars.into_iter().enumerate() {
-                            let c = match row {
-                                1 => ch,
-                                2 => [255, 252, 255][j],
-                                _ => [255, 160, 255][j],
-                            };
-                            if col == 5 || j < 4 - row {
-                                cell(p, (col + j) * 16 - 8, row * 20 + l, c, 5, 3, true);
-                            }
-                        }
-                    }
-                    if row == 2 {
-                        for (j, &c) in b"Chuckie Egg".iter().enumerate() {
-                            cell(p, 15 * 16 - 8 + j * 16, 40 + l, c, 3, 4, false);
-                        }
-                    }
+                    paint_header(p, row, l);
                 }
             }
         }
@@ -178,15 +200,7 @@ pub fn instructions(p: &mut [u32], t: usize) {
                     continue;
                 }
                 for l in (parity..20).step_by(2) {
-                    let first = match r {
-                        24 => 1187,
-                        6 => 1188,
-                        7 | 9 | 10 => 1189,
-                        11 if j < 5 || (j == 5 && l >= 6) || (j == 6 && l >= 12) => 1189,
-                        11 | 13 | 14 => 1190,
-                        15 if j < 9 || (j == 9 && l >= 10) => 1190,
-                        _ => 1191,
-                    };
+                    let first = instruction_field(r, j, l);
                     if field >= first {
                         cell(
                             p,
@@ -230,19 +244,13 @@ pub fn switch(p: &mut [u32], t: usize) {
         if t != 79 {
             return;
         }
-        for (y, col, bytes) in [
-            (464usize, 31usize, &[184u8, 38][..]),
-            (472, 17, b"BASIC"),
-            (488, 12, BOOT[7].1),
-            (504, 2, b""),
+        for (y, col, bytes, columns, pad) in [
+            (464usize, 31usize, &[184u8, 38][..], 31usize..32, 0),
+            (472, 17, b"BASIC", 16..24, b' '),
+            (488, 12, CHAIN_COMMAND, 9..16, b' '),
+            (504, 2, b"", 2..40, b' '),
         ] {
-            let (first, end) = match y {
-                464 => (31usize, 32usize),
-                472 => (16, 24),
-                488 => (9, 16),
-                _ => (2, 40),
-            };
-            for j in first..end {
+            for j in columns {
                 if y == 504 && (8..34).contains(&j) {
                     continue;
                 }
@@ -250,11 +258,11 @@ pub fn switch(p: &mut [u32], t: usize) {
                     if y == 472 && j == 16 && line < 4 || y == 504 && line >= 4 {
                         continue;
                     }
-                    let index = (j * 8 + line).wrapping_sub(col * 8);
-                    let byte = bytes
-                        .get(index)
+                    let byte = (j * 8 + line)
+                        .checked_sub(col * 8)
+                        .and_then(|index| bytes.get(index))
                         .copied()
-                        .unwrap_or(if y == 464 { 0 } else { 32 });
+                        .unwrap_or(pad);
                     for k in 0..4 {
                         let bits = byte >> (3 - k);
                         let c = [0, 1, 3, 7][(bits & 1 | ((bits >> 3) & 2)) as usize];

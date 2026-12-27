@@ -1,6 +1,14 @@
 # RustyEgg production Rust audit
 
-## Executive summary
+## Implementation status
+
+**84 recommendations implemented, one retained after review.** All 85 IDs are accounted for in the [implementation log](#implementation-log). X03 explicitly requires preserving the lock if equivalent scheduling cannot be established. The remaining audit text describes the pre-refactoring source and its original line numbers.
+
+The implementation started from `c9f9d874bc6e51139bebdc6587d9915bd92da90f`. Its Rust code matches the audited revision. The new `src/game/comparison.rs` and `src/game/native/trace_sites.rs` are test-only. Timed board operations now live in `src/game/native/terrain.rs`.
+
+The [verification results](#verification-results) include a byte-for-byte comparison of both revisions over 11,862 steps. No differences were found on that route.
+
+## Executive summary of the original audit
 
 Reviewed commit `e1a2d31b59742f5ef0e253b87ba61638f61bf16d`. The production game runs native Rust rules. The register file, processor flags, emulated stack, address dispatcher and 64 KiB comparison image belong to the reference configuration. The most consequential assembly inheritance is **how work is split and resumed**. A phase, a request, its return destination and a cycle charge can be changed separately. The host then infers whether to wait, retry, present or play audio. Start with **G03, G05–G07 and P03**.
 
@@ -303,6 +311,164 @@ Treat this as an ordering of small independent patches. An arrow means the earli
 
 For every patch, run the relevant current unit, oracle and integration checks, including the external production route and last-life path. Compare phase exits, cycles, step lengths, RNG state, player records, ordered sound events, full screen bytes, presented pixels, emitted writes, samples and save text wherever affected. Include the existing loader field, native replay and Web comparison paths. Check both Windows modes, portable Linux, console and browser where applicable. A tolerance in an existing test is insufficient evidence to accept new drift. Compare with the unchanged pre-edit implementation and reject unexplained differences. Keep existing fixtures and expected results unchanged.
 
-## Final coverage statement
+## Original audit coverage
 
-All 53 production Rust files and all 436 indexed function definitions were reviewed. No known production Rust source was skipped. Full desktop Clippy checks completed for Intel and Apple Silicon macOS, portable Windows and Linux, native Windows and Linux console. The WebAssembly check also completed. This was a source audit. No gameplay, hardware, runtime benchmarks or regression tests were run, and no proposed change has been proven equivalent by execution. External dependencies, non-Rust hosts beyond their Rust contracts, generated binary contents beyond their layouts and excluded test or reference implementations were outside the audit.
+All 53 production Rust files and all 436 indexed function definitions were reviewed. No known production Rust source was skipped. Full desktop Clippy checks completed for Intel and Apple Silicon macOS, portable Windows and Linux, native Windows and Linux console. The WebAssembly check also completed. The original source audit did not execute the proposed changes. Subsequent implementation checks are recorded below. External dependencies, non-Rust hosts beyond their Rust contracts, generated binary contents beyond their layouts and excluded test or reference implementations were outside the audit.
+
+## Implementation log
+
+Each row records a successful `cargo test --locked` run on Windows with `CARGO_PROFILE_TEST_OPT_LEVEL=2`. The log contains 85 initial decisions, 15 follow-up increments, a baseline and a formatting check. Each run passed 47 tests, including the independent oracle, production route and last-life path. The standard suite skips two benchmarks and the Web reference generator. The generator was run separately.
+
+The rows follow execution order. Changes with shared owners were revisited after their prerequisites were in place. Native Windows tests also ran for the Win32 changes. Browser-specific changes were checked against the original native recording and exported function signatures. Full platform checks were repeated after formatting.
+
+Two intermediate failures influenced the implementation. G14 initially prevented the keyboard fixture from injecting all 256 character bytes. The comparison configuration now reads the injected RAM table while production uses the shared asset. P19 exposed a name collision between a key variant and the const generic in the Wasm build. Naming the capacity `COUNT` resolved it. The tests and their expected data stayed unchanged.
+
+| Change | Verified increment |
+|---|---|
+| Baseline | c9f9d87 also passed the unmodified debug suite with 47 passing and three ignored. |
+| G20 | Hen phases use sequential variants with the oracle encoding confined to tests. |
+| G21 | Internal Pod and layout derives are test-only. Public score layouts remain compatible. |
+| G02 | Native frames dispatch directly. The interpreter selector, staging hooks and comparison entry exist only under cfg(test). |
+| N01 | Static traced calls use named sites in a test-only address map. Dynamic offsets still use their enclosing call base. |
+| G03 | Host issuance derives the service phase from its payload and records the continuation together. Keyboard barriers are explicit. Name and audio retries keep their payload. |
+| G04 | Menu and spawn destinations are restricted in production. The oracle retains its raw menu slot for fixture injection. |
+| N03 | The key table is now a timed keyboard barrier. Only the comparison adapter emulates the table pointer. |
+| G12 | Shortcut history and per-player score eligibility are grouped. Both edges are sampled at frame entry. |
+| G13 | Saved bindings and rankings are consumed together after default initialization. CommitScore remains the publication boundary. |
+| G05 | Extracted clock reads, spawn reset, delayed presentation and fractional bonus timing. Floor, ceiling and nearest conversions remain distinct. |
+| G06 | Frame entry captures play and bonus status once. The completed-phase decision uses ControlFlow and leaves blocked requests separate. |
+| G07 | Tone admission returns a timed event or a retry interval. Queue aging precedes prompt delays. |
+| G01 | Grouped sound pacing and queue state independently from the output mixer and shortcut history. |
+| N02 | Folded trivial jumps and call charges into individual dispatch arms. Each remains separately interruptible. |
+| N17 | Both trace destinations use one collection routine deriving kind and index from the unchanged board after sound. |
+| G16 | Ordered keyboard lookup and host scan responses are isolated. The first element alone determines the optional scan result. |
+| N26 | Platform probe height and direction costs moved to timing. Charges remain before the tile read. |
+| G23 | Session uses game input, submission, drain and timing methods. Public fields remain for compatibility. |
+| G14 | Character lookup shares the immutable keyboard asset. Only the oracle allocates RAM for the table. |
+| G15 | Control slots distinguish polling from prompt order. Timing counts individual pressed directions before displacement cancellation. |
+| N05 | Desktop mode preserves raw collision counts and uses a separate effective column conflict for validation and timing. |
+| X02 | Added checked score construction and binding lookup. Compatibility methods document and retain panics. |
+| N04 | Dispatch supplies player count and next poll, screen, modifier, pause action and escape destination explicitly. |
+| N06 | Input decodes modifiers, printable characters, special keys, function digits and unknowns. Rendering keeps ordered scan costs. |
+| G18 | Saved turn values travel together. Player record access uses a single checked slot conversion. Live state stays distinct. |
+| N13 | Shared level numbering, layout count and player limits. Difficulty zero and two retain the level hen count. |
+| G11 | Production stores the accepted name prefix with its length. The oracle keeps the nine-byte CR buffer. |
+| P02 | Session samples the name request once and applies key edges in order, continuing after Enter. |
+| G22 | Named bonus, grain and egg awards restrict valid digit sums to 19. Invalid public bytes retain wrapping semantics. |
+| N23 | Production redraws each changed digit once. The trace alone distinguishes the carry call. |
+| P06 | Engine control order supplies persistence names and touch lookup. Parsing requires all five bindings. |
+| P07 | Storage centralizes optional UTF-8 reads. Only NotFound is treated as absence. |
+| P08 | Score validation derives widths from the destination and compares against an optional previous row. |
+| P09 | Parentless save paths return InvalidInput. The temporary file remains adjacent to the destination. |
+| N24 | Pending score entry uses an optional zero-based row. Initial rankings, rank display and vertical positions share named definitions. |
+| N22 | Bonus and timer cadence explicitly distinguish zero, five and other digits. Completion writes live in GameState. |
+| X01 | Verified all 256 direction scan costs against the previous leading-zero formula. |
+| G09 | Mode 2 owns a fixed command buffer, cursor, ink and named inclusive window. Echo restores the cursor without charging presentation. |
+| G10 | Dynamic captions carry row coordinates or palette bytes. Static slices and little-endian values stream directly without a scratch template. |
+| N07 | Named display initialization, window reset, clear and bell commands. Palette entries retain reverse order. |
+| G19 | Named sprite ranges, explicit pose mappings and a single asset lookup isolate one-based sprite codes. Terrain code three remains shared. |
+| N08 | Mode 2 calculates inverted packed positions and clipped XOR destinations. Clipped set pixels still incur the original timing charge. |
+| N09 | Lift spawn and movement share the draw path. Sprite rasterization takes an explicit colour snapshot. |
+| N18 | Timed board access is independent of actor updates. Reads and writes reuse the calculated index and preserve row-first bounds and page costs. |
+| N10 | Level construction runs named platform, ladder, item and actor passes. Last-item charges use slice lengths before narrowing. |
+| N11 | Timer initialization belongs to level setup for both play and demo. HUD receives the original difficulty cost. |
+| N12 | HUD geometry centralizes panel, score, life and counter origins. Production derives score position and iterates the six visible digits. |
+| G17 | Player motion has a dedicated state owner. Each axis advances pixel, tile and remainder together and returns its crossing cost. Test byte access remains available. |
+| N14 | Shared tile and wrap thresholds drive side probing and timing. Walk and climb use the same vertical ladder offsets. |
+| N15 | Named landing contexts, foot offset, ceiling and lift width. Lift comparisons retain the equality case before descent. |
+| N16 | Lift displacement reinterprets signed bits and bounded speeds convert explicitly. Out-of-domain wrapped offsets still behave identically. |
+| N19 | Lift progression reports wrap before reset. Duck steering has named speed and bounce limits and remains separate from scheduled clock updates. |
+| N20 | Direction selection returns the updated hen once. Eating probes reuse one snapshot and peck phases are exhaustive. |
+| N21 | Hen and duck contacts have separate timed checks and named limits. Every hen is visited even after a hit. |
+| G08 | Gameplay constructs notes by queue policy and voice. Command bytes and the public Note layout are unchanged. |
+| N25 | Pure sound functions own pickup and bonus notes and the movement pitch curve. Silent paths still return before submission. |
+| M01 | Three envelopes are decoded at compile time. Voice selection distinguishes inactive, selected silent and death-note latency. |
+| M02 | A single 256-entry pitch lookup returns the native divider width. Loader adjustment and noise remain separate. |
+| M03 | Chip exposes read-only register queries and command encoders. Scheduled writes retain separate latch and continuation timestamps. |
+| M05 | Shared chip, service, loader field and browser rates derive playback limits and callback sizes while preserving distinct residuals. |
+| M04 | Notes own nominal service count and flush discount. Simulation launch overhead stays separate from playback. |
+| M06 | An optional loader position retires on skip or exhaustion. Bounds are checked before narrowing. |
+| M07 | A compile-time 26-byte register capture decodes into thirteen stack words with explicit destinations. |
+| M08 | Loader segments group end, IRQ, pitch and noise events. A peekable stream consumes exact-clock writes. |
+| P01 | Intro reports redraw and completion independently. Escape selects the last real field and does not also accept Space. |
+| P03 | Due-step processing snapshots the pre-step playback state and one post-step delay, preserving unlimited catch-up and both clocks. |
+| M10 | Glyph and transition neighbours explicitly handle missing predecessors, retaining distinct zero and space padding. |
+| M11 | First-visible-field rules and header rendering are separate from text iteration. Mixed dots still combine foreground and background. |
+| M12 | Boot and screen-mode transition share the final command. Each transitional row carries its columns and padding. |
+| M13 | Logo rings carry their closing endpoint. Each ray carries its reveal field and first-field clip, including both field 593 rays. |
+| M14 | Text reveal and erase fill row slices. Palette expansion is separate from scene composition. |
+| P04 | Display geometry derives full and compact output from shared Mode 2 dimensions. Native, portable and KMS sizing use the same contract. |
+| M09 | Display validates geometry before chunking and shares logical row and column arithmetic across both outputs. |
+| P14 | Display binds compact repaint source, client width and dirty mask together. GDI consumes contiguous runs including bit 31. |
+| P05 | Shared completion delivery preserves key-before-score ordering and host error policy. Portable presentation still follows the poll wait. |
+| P12 | Closed title and directory-variable choices resolve to wide literals at Win32 calls. Only the test adapter accepts the existing test title. |
+| P10 | Wide paths use a checked terminated prefix and a private path constructor. Unicode and absolute path acceptance are unchanged. |
+| P11 | Successful file opens immediately acquire ownership. Read failures close via Drop and the writer checks a consuming close before replacement. |
+| P13 | Native keyboard scan capacity and mask share the extended width. System F4 handling and pre-pump edge snapshots are unchanged. |
+| P15 | WASAPI initialization returns a validated format pairing rate, channel count and renderer. Mix allocation is freed before checking initialization. |
+| P16 | Shared owns startup notification, stopped publication and the startup wait. Release/acquire ordering, timeout and join remain in place. |
+| X03 | Retained the worker lock. Releasing before mixer updates allows a concurrent submitter to complete and advance its next poll earlier. No equivalent scheduling guarantee exists. Native regressions rerun with the original synchronization. |
+| P17 | Browser persistence names both storage slots and the transfer capacity. The hosted and offline builds pass the browser replay. |
+| P18 | All eight browser entry points declare the C ABI. Release Wasm export kinds and function signatures match the baseline. |
+| P19 | Console and browser share rising-edge state. Platform-specific clearing and extended scan decoding remain local. |
+| G02 | Follow-up — Moved oracle execution, register effects, fixture comparisons and scheduler reconstruction into a test-only module. The native scheduler no longer takes a selector. |
+| G03 | Follow-up — Production stores a single optional operation and destination pair. Only the reference adapter reconstructs the two pieces independently. Completion consumes the pair once. |
+| G21 | Follow-up — Raw control bits and tick counters are private. Only comparison code has direct byte access. |
+| N01 | Follow-up — One source signature per traced routine. The test-only adapter scopes nested return sites and static addresses. Production expands to direct calls. |
+| N26 | Follow-up — Named timing functions cover rotation outcomes, death and level exits, direction filtering, lift contact and ladder retries. No charge moves across a trace. |
+| G17 | Follow-up — Motion initialization and per-axis advancement now belong to PlayerMotion. The draw between spawn position and tile initialization stays in place. |
+| G19 | Follow-up — SpriteId now travels through pose, board, HUD, title, tile and character drawing. Only trace snapshots convert back to bytes. |
+| G04 | Follow-up — Menu storage converts only in the comparison configuration. Release scheduling stores the typed destination directly. |
+| M13 | Follow-up — Named the ray schedule record and separated its reveal and geometry fields. |
+| N01 | Follow-up — Dynamic probe, menu, lift, palette and draw sites live in the test-only address map. Conditional addresses are selected by gameplay outcomes. |
+| N09 | Follow-up — Removed the implicit-colour wrapper. Every sprite caller now supplies the ink to the XOR operation. |
+| M03 | Follow-up — Service latency cases are named separately from register-write spacing. The recent-pitch window remains strictly below 50,000 clocks. |
+| N16 | Follow-up — Duck acceleration widens before checking the speed range. Only the unrepresentable negative extreme retains wrapping negation. |
+| P07 | Follow-up — Restricted test filesystem imports to the hosts that compile the restart tests. |
+| N05 | Follow-up — Removed a redundant conditional compilation block around the desktop comparison write. |
+| Formatting | Applied rustfmt to touched Rust files and reran the regression suite. |
+
+## Verification results
+
+### Exact comparison with the baseline
+
+Two temporary source copies used the same additional recording routines. The original came from a Git archive of `c9f9d87`. The second used the final refactored sources. Neither recording routine was added to the repository. Both replayed the key sequence from `tests/production_route.rs` using `tests/fixtures/route.bin`. The comparison read both output streams in full without tolerances.
+
+| Evidence | Result |
+|---|---|
+| Game comparison build | All 11,862 step exits matched. The 778,734,197-byte stream included each complete 64 KiB comparison image, phase, cycles, step duration, tick, registers, flags, stack pointer, continuations and ordered sound events. This covers screen bytes, RNG, player records and comparison scratch space. |
+| Production route | The existing integration fingerprint remained `0x8160b4fcd7bc4a34` after 11,862 steps and 6,107 sound events. The separate last-life case set lives to one at tick 4,600 and subsequently reached name entry. |
+| Audio | All 18,244,848 little-endian f32 samples at 48 kHz matched. All 26,335 register writes matched in both clock and byte value. The audio probe scheduled every route event from the accumulated step time. |
+| Native and browser replay | The original and final native `web_reference` files matched exactly. `node tools/test-web.mjs` verified 1,193 loader fields, 572,160 source samples, 24 presented frames and 576,000 game audio samples. The test also compared hosted and offline Wasm. |
+| Browser ABI | Compared release Wasm type, import, function and export sections to resolve each exported signature. Memory and all eight functions matched. Booleans, indices and pointers remain i32. |
+| Test integrity | No changes under `tests/`. All 52 original inline Rust test functions matched their original text after line ending normalization. |
+
+### Platform checks
+
+| Configuration | Final result |
+|---|---|
+| Windows portable | 47 passed, 3 ignored in both optimized test and release profiles |
+| Windows native, `--no-default-features` | 46 passed, 3 ignored in both profiles, including native file, audio buffer and window tests |
+| Linux portable under Ubuntu WSL | 43 passed, 3 ignored |
+| Linux console under Ubuntu WSL, `--no-default-features --features console` | 45 passed, 3 ignored, including medium-raw input and pitched scanout |
+| WebAssembly | Release build and browser replay passed |
+| Formatting | `cargo fmt --all -- --check` and `git diff --check` passed |
+
+Default Clippy with `--no-deps -- -D warnings` passed on both Windows configurations and Wasm. Linux Clippy completed with warnings. The strict Linux check stopped at the retained cross-target guard in `build.rs:39` (RP01). The console check also reported four constant-size chunk suggestions in `src/console/kms.rs:191–203` and an owned path comparison in `src/console/terminal.rs:106`. All six diagnostics also occurred on the baseline. No lint was suppressed.
+
+### Post-refactoring macOS verification
+
+[GitHub Actions run 52139187977](https://github.com/NeedsCoffee/RustyEgg/actions/runs/52139187977) checked out `a3d726d9233c338265984e15514c37b8da4c0dd1` on an Apple Silicon macOS 15 runner with SDK 15.5 and Clippy 0.1.101. Intel was cross-compiled. Both desktop checks used the original pedantic and nursery command above. All 261 diagnostic locations and messages matched across architectures. Each target produced 15 more warnings than the original audit, with 22 more library warnings and seven fewer binary warnings. Of the 261 warnings, 101 suggested `const fn`.
+
+| Target | Build script | Library | Desktop binary | Total warnings | Default Clippy | Strict Clippy |
+|---|---:|---:|---:|---:|---|---|
+| `x86_64-apple-darwin` | 9 | 169 | 83 | 261 | Completed with one warning | Failed at `build.rs:39` |
+| `aarch64-apple-darwin` | 9 | 169 | 83 | 261 | Completed with one warning | Failed at `build.rs:39` |
+
+The first job failed during the additional strict Intel check. [Comparison run 52139365450](https://github.com/NeedsCoffee/RustyEgg/actions/runs/52139365450) ran `cargo +stable clippy --locked --target <target> --no-deps --message-format short` with and without `-- -D warnings` for both targets on both `c9f9d87` and `a3d726d`. Every strict invocation stopped at the same pre-existing needless return in `build.rs:39` (RP01), so the comparison job also failed. The guard prevents a Windows host from embedding Windows resources for other targets. No lint was suppressed.
+
+### Limits and retained behaviour
+
+- **X03** remains unchanged in `src/native/sound.rs`. Moving command application outside the mutex creates an interval during which a producer can finish submitting while the worker is still applying the previous batch. That can advance the producer's next poll. The deterministic mixer tests do not establish equivalence for concurrent arrival times, so the existing lock interval remains authoritative.
+- The final Linux checks used WSL with the compiler cache wrapper disabled. They did not drive a physical KMS display or switch a live virtual terminal.
+- Results establish equality for the exercised inputs. They do not cover every possible input history, real-time device jitter or all thread interleavings. No performance claim is made.

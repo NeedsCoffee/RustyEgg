@@ -1,19 +1,38 @@
-use std::ptr::{null, null_mut};
+use std::{
+    os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
+    ptr::{null, null_mut},
+};
 use windows_sys::{
     Win32::{
         Foundation::*,
         Storage::FileSystem::*,
         System::{Environment::GetEnvironmentVariableW, Threading::GetCurrentProcessId},
     },
-    core::{PCWSTR, w},
+    core::w,
 };
 
 pub struct Directory(Vec<u16>);
 
+fn terminated_path(mut prefix: Vec<u16>, child: &str) -> Vec<u16> {
+    prefix.push(BACKSLASH);
+    prefix.extend(child.encode_utf16());
+    prefix.push(0);
+    prefix
+}
+
 const BACKSLASH: u16 = b'\\' as u16;
 const SLASH: u16 = b'/' as u16;
 
-fn variable(name: PCWSTR) -> Option<Vec<u16>> {
+enum Variable {
+    LocalAppData,
+    UserProfile,
+}
+
+fn variable(variable: Variable) -> Option<Vec<u16>> {
+    let name = match variable {
+        Variable::LocalAppData => w!("LOCALAPPDATA"),
+        Variable::UserProfile => w!("USERPROFILE"),
+    };
     unsafe {
         let len = GetEnvironmentVariableW(name, null_mut(), 0);
         if len == 0 {
@@ -34,26 +53,21 @@ fn variable(name: PCWSTR) -> Option<Vec<u16>> {
 
 impl Directory {
     pub fn user() -> Option<Self> {
-        let mut dir = variable(w!("LOCALAPPDATA")).or_else(|| {
-            let mut home = variable(w!("USERPROFILE"))?;
+        let dir = variable(Variable::LocalAppData).or_else(|| {
+            let mut home = variable(Variable::UserProfile)?;
             home.extend(r"\AppData\Local".encode_utf16());
             Some(home)
         })?;
-        dir.extend("\\RustyEgg\0".encode_utf16());
-        Some(Self(dir))
+        Some(Self(terminated_path(dir, "RustyEgg")))
     }
     fn path(&self, name: &str) -> Vec<u16> {
-        let mut path = self.0.clone();
-        path.pop();
-        path.push(BACKSLASH);
-        path.extend(name.encode_utf16());
-        path.push(0);
-        path
+        let prefix = self.0.strip_suffix(&[0]).expect("terminated directory");
+        terminated_path(prefix.to_vec(), name)
     }
     pub fn load(&self, name: &str, parse: impl FnOnce(&str) -> Option<()>) -> Result<(), ()> {
         let path = self.path(name);
-        unsafe {
-            let file = CreateFileW(
+        let file = unsafe {
+            CreateFileW(
                 path.as_ptr(),
                 GENERIC_READ,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -61,61 +75,62 @@ impl Directory {
                 OPEN_EXISTING,
                 FILE_ATTRIBUTE_NORMAL,
                 null_mut(),
-            );
-            if file == INVALID_HANDLE_VALUE {
-                return match GetLastError() {
-                    ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
-                    _ => Err(()),
-                };
-            }
-            let mut bytes = Vec::new();
-            let mut part = [0; 512];
-            loop {
-                let mut n = 0;
-                if ReadFile(
-                    file,
+            )
+        };
+        if file == INVALID_HANDLE_VALUE {
+            return match unsafe { GetLastError() } {
+                ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
+                _ => Err(()),
+            };
+        }
+        // CreateFileW transferred a valid handle to this scope.
+        let file = unsafe { OwnedHandle::from_raw_handle(file) };
+        let mut bytes = Vec::new();
+        let mut part = [0; 512];
+        loop {
+            let mut n = 0;
+            if unsafe {
+                ReadFile(
+                    file.as_raw_handle(),
                     part.as_mut_ptr(),
                     part.len() as u32,
                     &mut n,
                     null_mut(),
-                ) == 0
-                {
-                    CloseHandle(file);
-                    return Err(());
-                }
-                if n == 0 {
-                    break;
-                }
-                bytes.extend_from_slice(&part[..n as usize]);
+                )
+            } == 0
+            {
+                return Err(());
             }
-            CloseHandle(file);
-            parse(std::str::from_utf8(&bytes).map_err(|_| ())?).ok_or(())
+            if n == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&part[..n as usize]);
         }
+        drop(file);
+        parse(std::str::from_utf8(&bytes).map_err(|_| ())?).ok_or(())
     }
     pub fn save(&self, name: &str, text: std::io::Result<String>) -> Result<(), ()> {
         let text = text.map_err(|_| ())?;
         let dest = self.path(name);
-        unsafe {
-            let status = windows_sys::Win32::UI::Shell::SHCreateDirectoryExW(
-                null_mut(),
-                self.0.as_ptr(),
-                null(),
-            ) as u32;
-            if !matches!(
-                status,
-                ERROR_SUCCESS | ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS
-            ) {
-                return Err(());
-            }
-            // Never truncate an existing file before a successful replacement.
-            let mut unique = GetCurrentProcessId().to_string();
-            unique.push('-');
-            unique.push_str(
-                &windows_sys::Win32::System::SystemInformation::GetTickCount64().to_string(),
-            );
-            unique.push_str(".tmp");
-            let temp = self.path(&unique);
-            let file = CreateFileW(
+        let status = unsafe {
+            windows_sys::Win32::UI::Shell::SHCreateDirectoryExW(null_mut(), self.0.as_ptr(), null())
+        } as u32;
+        if !matches!(
+            status,
+            ERROR_SUCCESS | ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS
+        ) {
+            return Err(());
+        }
+        // Never truncate an existing file before a successful replacement.
+        let mut unique = unsafe { GetCurrentProcessId() }.to_string();
+        unique.push('-');
+        unique.push_str(
+            &unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }.to_string(),
+        );
+        unique.push_str(".tmp");
+        let temp = self.path(&unique);
+        let file = unsafe {
+            CreateFileW(
                 temp.as_ptr(),
                 GENERIC_WRITE,
                 0,
@@ -123,20 +138,31 @@ impl Directory {
                 CREATE_NEW,
                 FILE_ATTRIBUTE_NORMAL,
                 null_mut(),
-            );
-            if file == INVALID_HANDLE_VALUE {
-                return Err(());
-            }
-            let mut n = 0;
-            let ok = WriteFile(file, text.as_ptr(), text.len() as u32, &mut n, null_mut()) != 0
-                && n as usize == text.len();
-            if CloseHandle(file) == 0
-                || !ok
-                || MoveFileExW(temp.as_ptr(), dest.as_ptr(), MOVEFILE_REPLACE_EXISTING) == 0
-            {
+            )
+        };
+        if file == INVALID_HANDLE_VALUE {
+            return Err(());
+        }
+        let mut n = 0;
+        let file = unsafe { OwnedHandle::from_raw_handle(file) };
+        let ok = unsafe {
+            WriteFile(
+                file.as_raw_handle(),
+                text.as_ptr(),
+                text.len() as u32,
+                &mut n,
+                null_mut(),
+            )
+        } != 0
+            && n as usize == text.len();
+        if unsafe { CloseHandle(file.into_raw_handle()) } == 0
+            || !ok
+            || unsafe { MoveFileExW(temp.as_ptr(), dest.as_ptr(), MOVEFILE_REPLACE_EXISTING) } == 0
+        {
+            unsafe {
                 DeleteFileW(temp.as_ptr());
-                return Err(());
             }
+            return Err(());
         }
         Ok(())
     }

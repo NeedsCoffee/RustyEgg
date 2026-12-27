@@ -1,30 +1,35 @@
 use super::super::input::MatrixKey;
+use super::super::input::{Control, Modifier};
 use super::Caption;
 use super::Game;
 use super::Phase::{self, *};
 use super::Request;
 use super::drawing::{KEY_PROMPTS, draw_caption, key_label, show_bindings};
 use super::requests::{FixedKey, await_host, poll_key};
+#[cfg(test)]
+use super::trace_sites as sites;
 
 use crate::game::input::Controls;
 
 pub(super) fn display_bindings(g: &mut Game, phase: Phase) -> Phase {
     let show = phase == ShowBindings;
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        if show { 2974 } else { 2313 },
-        if show {
-            Caption::Keys
-        } else {
-            Caption::Selection
-        },
+        sites::KEY_CAPTION[usize::from(show)],
+        draw_caption(
+            g,
+            if show {
+                Caption::Keys
+            } else {
+                Caption::Selection
+            }
+        )
     );
-    g.request = Request::KeyTable;
+    let operation = Request::KeyboardBarrier;
     snapshot!(g, a = 172, x = 0, y = g.nz(255));
     await_host(
         g,
-        KeyboardRequest,
+        operation,
         if show { ListBindings } else { BeginBinding },
         if show { 25 } else { 22 },
     )
@@ -45,11 +50,10 @@ pub(super) fn begin_binding(g: &mut Game) -> Phase {
         g.state.input = Controls::default();
         g.state.score.digits[0] = RESERVED_H;
     }
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        2341,
-        KEY_PROMPTS[0].1,
+        sites::BEGIN_BINDING_SITE_DRAW_CAPTION,
+        draw_caption(g, KEY_PROMPTS[0].1)
     );
     g.cycles += 26;
     AskUp
@@ -59,17 +63,21 @@ pub(super) fn begin_key_selection(g: &mut Game) -> Phase {
     start_binding(g, 0)
 }
 
-pub(super) fn scan_modifier(g: &mut Game, phase: Phase) -> Phase {
-    g.request = Request::Modifier(u8::from(phase == ScanControl));
+pub(super) fn scan_modifier(g: &mut Game, modifier: Modifier) -> Phase {
+    let operation = Request::Modifier(modifier as u8);
     snapshot!(
         g,
         a = 121,
-        x = g.nz(if phase == ScanShift { 128 } else { 129 })
+        x = g.nz(if modifier == Modifier::Shift {
+            128
+        } else {
+            129
+        })
     );
     await_host(
         g,
-        KeyboardRequest,
-        if phase == ScanShift {
+        operation,
+        if modifier == Modifier::Shift {
             CheckShift
         } else {
             CheckControl
@@ -78,41 +86,41 @@ pub(super) fn scan_modifier(g: &mut Game, phase: Phase) -> Phase {
     )
 }
 
-pub(super) fn check_modifier(g: &mut Game, phase: Phase) -> Phase {
+pub(super) fn check_modifier(g: &mut Game, modifier: Modifier) -> Phase {
     snapshot!(g, a = g.nz(g.x));
-    if !std::mem::take(&mut g.key_pressed) {
+    if !std::mem::take(&mut g.keyboard.pressed) {
         g.cycles += 5;
-        return if phase == CheckShift {
+        return if modifier == Modifier::Shift {
             ScanControl
         } else {
             ScanKeyboard
         };
     }
-    let code = u8::from(phase == CheckControl);
-    g.scanned_key = Some(code);
+    let code = modifier as u8;
+    g.keyboard.selected = Some(code);
     snapshot!(g, x = g.nz(code));
     g.cycles += 9;
     ValidateBinding
 }
 
 pub(super) fn scan_keyboard(g: &mut Game) -> Phase {
-    g.request = Request::FirstKey;
+    let operation = Request::FirstKey;
     snapshot!(g, a = g.nz(122));
-    await_host(g, KeyboardRequest, CheckKeyboard, 8)
+    await_host(g, operation, CheckKeyboard, 8)
 }
 
 pub(super) fn check_keyboard(g: &mut Game) -> Phase {
     snapshot!(g, c = g.x == 255);
-    let empty = g.scanned_key.is_none();
+    let empty = g.keyboard.selected.is_none();
     g.cycles += 4 + u64::from(empty);
     if empty { ScanShift } else { ValidateBinding }
 }
 
 pub(super) fn reject_binding(g: &mut Game) -> Phase {
-    g.emit(
-        #[cfg(test)]
-        2512,
-        7,
+    at_site!(
+        g,
+        sites::REJECT_BINDING_SITE_EMIT,
+        g.emit(super::super::mode2::BELL)
     );
     g.cycles += 11;
     ScanShift
@@ -122,11 +130,18 @@ pub(super) fn poll_resume(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::Pause, CheckResume)
 }
 
-pub(super) fn check_pause_key(g: &mut Game, phase: Phase) -> Phase {
+#[derive(PartialEq)]
+pub(super) enum PauseCheck {
+    Pause,
+    Resume,
+    Quit,
+}
+
+pub(super) fn check_pause_key(g: &mut Game, phase: PauseCheck) -> Phase {
     snapshot!(g, c = true);
-    if !std::mem::take(&mut g.key_pressed) {
+    if !std::mem::take(&mut g.keyboard.pressed) {
         g.cycles += 5;
-        return if phase == CheckPause {
+        return if phase == PauseCheck::Pause {
             ReadControls
         } else {
             PollWhilePaused
@@ -134,9 +149,9 @@ pub(super) fn check_pause_key(g: &mut Game, phase: Phase) -> Phase {
     }
     g.cycles += 4;
     match phase {
-        CheckPause => PollResume,
-        CheckResume => poll_key(g, FixedKey::Escape, CheckQuit),
-        _ => {
+        PauseCheck::Pause => PollResume,
+        PauseCheck::Resume => poll_key(g, FixedKey::Escape, CheckQuit),
+        PauseCheck::Quit => {
             snapshot!(g, a = g.nz(128));
             g.state.input = Controls::QUIT;
             g.transition(Move, 11)
@@ -170,9 +185,9 @@ pub(super) fn read_controls(g: &mut Game) -> Phase {
 
 pub(super) fn apply_binding(g: &mut Game) -> Phase {
     let index = g.pending.control_index;
-    if std::mem::take(&mut g.key_pressed) {
-        g.state.input.press(index);
-        snapshot!(g, a = g.state.input.0);
+    if std::mem::take(&mut g.keyboard.pressed) {
+        g.state.input.press(Control::POLL[index]);
+        snapshot!(g, a = g.state.input.raw());
         g.cycles += 13;
     } else {
         g.cycles += 5;
@@ -185,7 +200,7 @@ pub(super) fn apply_binding(g: &mut Game) -> Phase {
     }
     g.cycles += 11;
     g.pending.control_index += 1;
-    if g.pending.control_index < KEY_PROMPTS.len() {
+    if g.pending.control_index < Control::POLL.len() {
         return poll_control(g);
     }
     g.pending.control_index = 0;
@@ -203,7 +218,7 @@ const CONTROL_RETURNS: [Phase; 5] = [ReadLeft, ReadDown, ReadUp, ReadJump, EndCo
 // Each keyboard response can end a host frame, including while paused.
 fn poll_control(g: &mut Game) -> Phase {
     let index = g.pending.control_index;
-    let code = g.binding(index);
+    let code = g.state.bindings.key(Control::POLL[index]);
     #[cfg(test)]
     {
         g.state.input_mask = 1 << index;
@@ -211,8 +226,8 @@ fn poll_control(g: &mut Game) -> Phase {
         g.trace_call(CONTROL_RETURNS[index]);
     }
     snapshot!(g, y = 255, a = g.nz(129));
-    g.request = Request::Key(code);
-    await_host(g, KeyboardRequest, ApplyBinding, 19)
+    let operation = Request::Key(code);
+    await_host(g, operation, ApplyBinding, 19)
 }
 
 #[cfg(test)]
@@ -230,13 +245,17 @@ const RESERVED_H: u8 = FixedKey::Pause as u8;
 
 // The reserved key is checked after the previously accepted bindings.
 pub(super) fn validate_binding(g: &mut Game) -> Phase {
-    let code = g.scanned_key.take().expect("key selected for binding");
+    let code = g
+        .keyboard
+        .selected
+        .take()
+        .expect("key selected for binding");
     let count = g.pending.prompt_index;
     #[cfg(test)]
     {
         g.state.index = code;
         g.state.value = !code;
-        g.y = g.state.input.0;
+        g.y = g.state.input.raw();
         g.state.work.copy_from_slice(&[code & 15, code & 240, 0, 0]);
     }
     g.cycles += 35;
@@ -270,24 +289,22 @@ pub(super) fn validate_binding(g: &mut Game) -> Phase {
         }
     }
     // Only the BBC keyboard matrix rejects a key sharing both a row and a column.
+    let column_conflict = same_column && !g.desktop_keyboard;
+    #[cfg(test)]
     if g.desktop_keyboard {
-        same_column = false;
-        #[cfg(test)]
-        {
-            g.state.work[2] = 0;
-        }
+        g.state.work[2] = 0;
     }
-    if same_column && same_row {
+    if column_conflict && same_row {
         snapshot!(g, a = 214, x = 1, y = g.nz(0));
-        return await_host(g, KeyboardRequest, RejectBinding, 22);
+        return await_host(g, super::Request::KeyboardBarrier, RejectBinding, 22);
     }
-    g.cycles += if same_column { 26 } else { 21 };
+    g.cycles += if column_conflict { 26 } else { 21 };
     #[cfg(test)]
     {
-        g.state.input.0 += 1;
-        g.y = g.state.input.0;
+        g.state.input.advance_prompt();
+        g.y = g.state.input.raw();
         g.a = g.x;
-        g.state.score.digits[usize::from(g.state.input.0)] = g.state.index;
+        g.state.score.digits[usize::from(g.state.input.raw())] = g.state.index;
     }
     key_label(g, code);
     #[cfg(test)]
@@ -295,12 +312,7 @@ pub(super) fn validate_binding(g: &mut Game) -> Phase {
 
     g.state.bindings.assign(KEY_PROMPTS[count].0, code);
     if let Some(&(_, caption)) = KEY_PROMPTS.get(count + 1) {
-        draw_caption(
-            g,
-            #[cfg(test)]
-            [2353, 2365, 2377, 2389][count],
-            caption,
-        );
+        at_site!(g, sites::BIND_PROMPT[count], draw_caption(g, caption));
         g.cycles += 13;
         return start_binding(g, count + 1);
     }

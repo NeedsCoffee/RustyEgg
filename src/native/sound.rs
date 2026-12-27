@@ -18,6 +18,24 @@ struct Shared {
     ready: OwnedHandle,
     stopped: AtomicBool,
 }
+impl Shared {
+    fn wait_for_start(&self) -> bool {
+        unsafe {
+            WaitForSingleObject(self.ready.as_raw_handle(), INFINITE);
+        }
+        !self.stopped.load(Ordering::Acquire)
+    }
+    fn notify(&self) {
+        unsafe {
+            SetEvent(self.ready.as_raw_handle());
+        }
+    }
+    fn worker_exited(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.notify();
+    }
+}
+
 pub struct Playback {
     shared: Arc<Shared>,
     thread: OwnedHandle,
@@ -60,10 +78,7 @@ impl Playback {
             OwnedHandle::from_raw_handle(handle)
         };
         let playback = Self { shared, thread };
-        unsafe {
-            WaitForSingleObject(playback.shared.ready.as_raw_handle(), INFINITE);
-        }
-        (!playback.shared.stopped.load(Ordering::Acquire)).then_some(playback)
+        playback.shared.wait_for_start().then_some(playback)
     }
     pub fn submit(&self, commands: &mut Vec<Command>) {
         if !commands.is_empty() && !self.shared.stopped.load(Ordering::Acquire) {
@@ -89,8 +104,7 @@ unsafe extern "system" fn audio_worker(context: *mut std::ffi::c_void) -> u32 {
             play(&worker);
             CoUninitialize();
         }
-        worker.stopped.store(true, Ordering::Release);
-        SetEvent(worker.ready.as_raw_handle());
+        worker.worker_exited();
     }
     0
 }
@@ -123,7 +137,7 @@ unsafe fn format(mix: *const WAVEFORMATEX) -> Option<Render> {
     let bits = f.wBitsPerSample;
     if f.nChannels == 0
         || f.nSamplesPerSec == 0
-        || f.nSamplesPerSec > 500000
+        || f.nSamplesPerSec > crate::chip::CLOCK_HZ
         || u32::from(f.nBlockAlign) * 8 != u32::from(f.nChannels) * u32::from(bits)
     {
         return None;
@@ -153,13 +167,14 @@ unsafe fn format(mix: *const WAVEFORMATEX) -> Option<Render> {
     })
 }
 
-fn play(shared: &Shared) -> Option<()> {
+struct DeviceFormat {
+    rate: u32,
+    channels: usize,
+    render: Render,
+}
+
+fn initialize(client: &IAudioClient) -> Option<DeviceFormat> {
     unsafe {
-        let available = event()?;
-        let devices: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-        let device = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).ok()?;
         let mix = client.GetMixFormat().ok()?;
         let rate = (*mix).nSamplesPerSec;
         let channels = (*mix).nChannels as usize;
@@ -174,7 +189,26 @@ fn play(shared: &Shared) -> Option<()> {
         );
         CoTaskMemFree(Some(mix.cast()));
         init.ok()?;
-        let render = render?;
+        Some(DeviceFormat {
+            rate,
+            channels,
+            render: render?,
+        })
+    }
+}
+
+fn play(shared: &Shared) -> Option<()> {
+    unsafe {
+        let available = event()?;
+        let devices: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).ok()?;
+        let DeviceFormat {
+            rate,
+            channels,
+            render,
+        } = initialize(&client)?;
         let capacity = client.GetBufferSize().ok()?;
         client
             .SetEventHandle(windows::Win32::Foundation::HANDLE(
@@ -185,7 +219,7 @@ fn play(shared: &Shared) -> Option<()> {
         let mut mixer = Mixer::new(rate);
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         client.Start().ok()?;
-        SetEvent(shared.ready.as_raw_handle());
+        shared.notify();
         while !shared.stopped.load(Ordering::Acquire) {
             match WaitForSingleObject(available.as_raw_handle(), 100) {
                 WAIT_TIMEOUT => continue,

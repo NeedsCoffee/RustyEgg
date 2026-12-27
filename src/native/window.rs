@@ -12,25 +12,56 @@ use windows_sys::{
     core::{PCWSTR, w},
 };
 
+const SCAN_BITS: usize = 9;
+const SCAN_COUNT: usize = 1 << SCAN_BITS;
+const VK_F4: usize = 0x73;
+
 struct State {
     session: RefCell<Session>,
-    down: [Cell<bool>; 512],
+    down: [Cell<bool>; SCAN_COUNT],
     open: Cell<bool>,
+}
+
+pub(super) enum Title {
+    Game,
+    LoadKeys,
+    LoadScores,
+    SaveKeys,
+    SaveScores,
+    #[cfg(test)]
+    Test,
+}
+impl Title {
+    fn wide(self) -> PCWSTR {
+        match self {
+            Self::Game => w!("RustyEgg"),
+            Self::LoadKeys => w!("RustyEgg - Could not load keys"),
+            Self::LoadScores => w!("RustyEgg - Could not load scores"),
+            Self::SaveKeys => w!("RustyEgg - Could not save keys"),
+            Self::SaveScores => w!("RustyEgg - Could not save scores"),
+            #[cfg(test)]
+            Self::Test => w!("RustyEgg test"),
+        }
+    }
 }
 
 pub struct Window {
     hwnd: HWND,
     state: Rc<State>,
-    previous: [bool; 512],
-    pressed: [bool; 512],
+    previous: [bool; SCAN_COUNT],
+    pressed: [bool; SCAN_COUNT],
     size: (usize, usize),
 }
 
 impl Window {
-    pub fn open(session: Session, title: PCWSTR) -> Option<Self> {
+    #[cfg(test)]
+    fn open(session: Session, _: PCWSTR) -> Option<Self> {
+        Self::create(session, Title::Test)
+    }
+    pub(super) fn create(session: Session, title: Title) -> Option<Self> {
         let state = Rc::new(State {
             session: RefCell::new(session),
-            down: [const { Cell::new(false) }; 512],
+            down: [const { Cell::new(false) }; SCAN_COUNT],
             open: Cell::new(true),
         });
         // The state has a stable address until WM_NCDESTROY disconnects it.
@@ -51,12 +82,12 @@ impl Window {
             let hwnd = CreateWindowExW(
                 0,
                 class,
-                title,
+                title.wide(),
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
-                640,
-                512,
+                crate::display::WIDTH as i32,
+                crate::display::HEIGHT as i32,
                 null_mut(),
                 null_mut(),
                 instance,
@@ -71,8 +102,8 @@ impl Window {
             Some(Self {
                 hwnd,
                 state,
-                previous: [false; 512],
-                pressed: [false; 512],
+                previous: [false; SCAN_COUNT],
+                pressed: [false; SCAN_COUNT],
                 size: (0, 0),
             })
         }
@@ -83,9 +114,9 @@ impl Window {
     pub fn opened(&self) -> bool {
         self.state.open.get()
     }
-    pub fn title(&self, text: PCWSTR) {
+    pub(super) fn title(&self, text: Title) {
         unsafe {
-            SetWindowTextW(self.hwnd, text);
+            SetWindowTextW(self.hwnd, text.wide());
         }
     }
     pub fn down(&self, key: Key) -> bool {
@@ -99,9 +130,10 @@ impl Window {
         let session = self.state.session.borrow();
         if size != self.size || changed {
             let partial = size == self.size
-                && session.display.compact_frame(size).is_some_and(|frame| {
-                    repaint::bands(self.hwnd, frame, size.0, session.display.dirty_bands())
-                });
+                && session
+                    .display
+                    .repaint(size)
+                    .is_some_and(|frame| repaint::bands(self.hwnd, frame));
             if !partial {
                 unsafe {
                     InvalidateRect(self.hwnd, null(), 0);
@@ -155,10 +187,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     state.open.set(false);
                 }
                 WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
-                    state.down[(l as usize >> 16) & 511]
-                        .set(msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+                    let scan = (l as usize >> 16) & (SCAN_COUNT - 1);
+                    state.down[scan].set(msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
                     // Let DefWindowProc handle Alt+F4.
-                    if msg != WM_SYSKEYDOWN || w != 0x73 {
+                    if msg != WM_SYSKEYDOWN || w != VK_F4 {
                         return 0;
                     }
                 }
@@ -184,8 +216,16 @@ fn draw(dc: HDC, size: (usize, usize), session: &Session) {
         return;
     }
     let (frame, sw, sh) = match session.display.compact_frame(size) {
-        Some(p) => (p, 320, 256),
-        None => (session.pixels.as_slice(), 640, 512),
+        Some(p) => (
+            p,
+            crate::display::COMPACT_WIDTH as i32,
+            crate::display::COMPACT_HEIGHT as i32,
+        ),
+        None => (
+            session.pixels.as_slice(),
+            crate::display::WIDTH as i32,
+            crate::display::HEIGHT as i32,
+        ),
     };
     let dw = w.min((h as f32 * 1.25) as i32);
     let dh = h.min((w as f32 / 1.25) as i32);

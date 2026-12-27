@@ -1,3 +1,4 @@
+use super::assets::SpriteId;
 use bytemuck::Zeroable;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
@@ -24,9 +25,13 @@ impl DuckPose {
         }
     }
 
-    pub(super) fn sprite(self) -> u8 {
-        const FIRST_DUCK: u8 = 15;
-        FIRST_DUCK + self as u8
+    pub(super) fn sprite(self) -> SpriteId {
+        match self {
+            Self::Right => SpriteId::from_code(15),
+            Self::RightFlap => SpriteId::from_code(16),
+            Self::Left => SpriteId::from_code(17),
+            Self::LeftFlap => SpriteId::from_code(18),
+        }
     }
 }
 
@@ -132,6 +137,12 @@ impl Lift {
         {
             usize::from(self.second)
         }
+    }
+
+    pub(super) fn next_height(&self) -> (u8, bool) {
+        let height = self.y[self.moving_slot()].wrapping_add(2);
+        let reset = height == 224;
+        (if reset { 6 } else { height }, reset)
     }
 
     pub(super) fn advance(&mut self, height: u8) {

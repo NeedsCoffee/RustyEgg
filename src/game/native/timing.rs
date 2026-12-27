@@ -2,7 +2,19 @@
 //! Keep timing independent of the order in which Rust evaluates the game rules.
 use super::{Action, Direction, Facing, HenPhase};
 
-pub(super) fn player_input(action: Action, directions: u8) -> u64 {
+pub(super) fn platform_direction(left: bool) -> u64 {
+    if left { 6 } else { 8 }
+}
+
+pub(super) fn platform_height(height: u8) -> u64 {
+    match height {
+        0..super::Board::TILE_SIZE => 21,
+        super::Board::TILE_SIZE..super::Board::AFTER_WRAP => 25,
+        _ => 27,
+    }
+}
+
+pub(super) fn player_input(action: Action, directions: u32) -> u64 {
     let dispatch = match action {
         Action::Walk => 1,
         Action::Climb => 10,
@@ -10,7 +22,7 @@ pub(super) fn player_input(action: Action, directions: u8) -> u64 {
         Action::Fall => 15,
         Action::Ride => 16,
     };
-    41 + 4 * u64::from(directions.count_ones()) + dispatch
+    41 + 4 * u64::from(directions) + dispatch
 }
 
 pub(super) fn player_pose(facing: Facing, offset: u8, climbing: bool, moving: bool) -> u64 {
@@ -32,8 +44,8 @@ pub(super) fn duck_pursuit(right: bool, up: bool) -> u64 {
     55 + 2 * u64::from(right) + 2 * u64::from(up)
 }
 
-pub(super) fn lift_step(second: bool, y: u8) -> u64 {
-    107 + 4 * u64::from(second) + 4 * u64::from(y == 224)
+pub(super) fn lift_step(second: bool, reset: bool) -> u64 {
+    107 + 4 * u64::from(second) + 4 * u64::from(reset)
 }
 
 const PAGE_SIZE: usize = 256;
@@ -50,14 +62,17 @@ pub(super) fn tile_index(row: usize, index: usize) -> u64 {
     50 + page_crossing(row, index)
 }
 
-pub(super) fn tile_access(index: usize, write: bool) -> u64 {
-    let base = if write { 19 } else { 26 };
-    base + u64::from(index >= PAGE_SIZE)
+pub(super) fn tile_read(index: usize) -> u64 {
+    26 + u64::from(index >= PAGE_SIZE)
+}
+
+pub(super) fn tile_write(index: usize) -> u64 {
+    19 + u64::from(index >= PAGE_SIZE)
 }
 
 // The direction scan examined every bit through the highest set bit.
 pub(super) fn direction_scan(mask: u8) -> u64 {
-    let bits = (u8::BITS - mask.leading_zeros()).max(1);
+    let bits = mask.bit_width().max(1);
     10 + u64::from(bits * 10 + mask.count_ones())
 }
 
@@ -132,4 +147,50 @@ pub(super) fn menu_delay(start: u64, budget: u64) -> (u64, u64) {
         .min(GROUP);
     let end = (groups * GROUP + partial).min(DELAY_STEPS);
     (end, delay_cost(end) - spent)
+}
+
+pub(super) fn death_check(next: super::Phase, already_dead: bool) -> u64 {
+    match (next, already_dead) {
+        (super::Phase::Death, true) => 7,
+        (super::Phase::Death, false) => 14,
+        _ => 12,
+    }
+}
+
+pub(super) fn level_check(next: super::Phase) -> u64 {
+    match next {
+        super::Phase::StartBonus => 6,
+        super::Phase::Attract => 12,
+        super::Phase::Input => 13,
+        _ => unreachable!("invalid level result"),
+    }
+}
+
+pub(super) enum TurnSlot {
+    Inactive,
+    Eliminated,
+    Playing,
+}
+impl TurnSlot {
+    pub(super) fn cycles(self) -> u64 {
+        match self {
+            Self::Inactive => 18,
+            Self::Eliminated => 26,
+            Self::Playing => 34,
+        }
+    }
+}
+
+pub(super) fn lift_contact(slot: usize, moving: bool) -> u64 {
+    30 + if moving { 4 } else { 1 } + if slot == 0 { 3 } else { 0 }
+}
+
+pub(super) fn ladder_retry(high: bool) -> u64 {
+    26 + u64::from(high)
+}
+pub(super) fn walk_off_edge(right: bool) -> u64 {
+    if right { 33 } else { 30 }
+}
+pub(super) fn filter_reverse(direction: Direction) -> u64 {
+    if direction.horizontal() { 33 } else { 31 }
 }

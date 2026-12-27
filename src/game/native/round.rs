@@ -6,31 +6,28 @@ use super::Hen;
 use super::Phase::{self, *};
 use super::actors::{draw_bird, draw_hen, draw_player};
 use super::drawing::{draw_caption, show_player_number};
-use super::pixel_position;
 use super::players::{init_player, load_player, reset_state, save_player};
 use super::requests::{await_host, wait};
-use super::select_sprite;
-use super::sprite::xor_sprite;
 use super::stages::{draw_level, draw_life};
+#[cfg(test)]
+use super::trace_sites as sites;
 use crate::game::state::SpriteColour;
 
 pub(super) fn announce_player(g: &mut Game) -> Phase {
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        10682,
-        Caption::GetReady,
+        sites::ANNOUNCE_PLAYER_SITE_DRAW_CAPTION,
+        draw_caption(g, Caption::GetReady)
     );
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        10689,
-        Caption::Player,
+        sites::ANNOUNCE_PLAYER_SITE_DRAW_CAPTION_2,
+        draw_caption(g, Caption::Player)
     );
-    show_player_number(
+    at_site!(
         g,
-        #[cfg(test)]
-        10697,
+        sites::ANNOUNCE_PLAYER_SITE_SHOW_PLAYER_NUMBER,
+        show_player_number(g)
     );
     g.cycles += 33;
     Ready
@@ -41,41 +38,32 @@ pub(super) fn ready(g: &mut Game) -> Phase {
 }
 
 pub(super) fn start_level(g: &mut Game) -> Phase {
-    traced!(10705, reset_state(g));
-    traced!(10708, draw_level(g));
-    let next = ClearEscape;
+    traced!(sites::START_LEVEL_TO_RESET_STATE, reset_state(g));
+    traced!(sites::START_LEVEL_TO_DRAW_LEVEL, draw_level(g));
+    let next = super::super::phase::SpawnDestination::Play;
     g.pending.spawn = Some(next);
     #[cfg(test)]
-    g.trace_call(next);
+    g.trace_call(next.resume());
     g.cycles += 18;
     Spawn
 }
 
-pub(super) fn clear_escape(g: &mut Game, phase: Phase) -> Phase {
+pub(super) fn clear_escape(g: &mut Game, next: Phase) -> Phase {
     snapshot!(g, a = g.nz(124));
-    await_host(
-        g,
-        KeyboardRequest,
-        if phase == ClearEscape {
-            Input
-        } else {
-            EnterScore
-        },
-        8,
-    )
+    await_host(g, super::Request::KeyboardBarrier, next, 8)
 }
 
 pub(super) fn next_level(g: &mut Game) -> Phase {
-    g.state.level = g.state.level.wrapping_add(1);
-    traced!(10804, save_player(g));
-    traced!(10807, init_player(g));
-    traced!(10810, load_player(g));
+    g.state.level = g.state.level_number();
+    traced!(sites::NEXT_LEVEL_TO_SAVE_PLAYER, save_player(g));
+    traced!(sites::NEXT_LEVEL_TO_INIT_PLAYER, init_player(g));
+    traced!(sites::NEXT_LEVEL_TO_LOAD_PLAYER, load_player(g));
     g.cycles += 26;
     StartLevel
 }
 
 pub(super) fn begin_death(g: &mut Game) -> Phase {
-    traced!(10816, save_player(g));
+    traced!(sites::BEGIN_DEATH_TO_SAVE_PLAYER, save_player(g));
     snapshot!(g, x = 176, y = 47);
     #[cfg(test)]
     g.trace_call(LoseLife);
@@ -90,32 +78,23 @@ pub(super) fn lose_life(g: &mut Game) -> Phase {
         g.cycles += 12;
         return NextPlayer;
     }
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        10836,
-        Caption::GameOver,
+        sites::LOSE_LIFE_SITE_DRAW_CAPTION,
+        draw_caption(g, Caption::GameOver)
     );
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        10843,
-        Caption::Player,
+        sites::LOSE_LIFE_SITE_DRAW_CAPTION_2,
+        draw_caption(g, Caption::Player)
     );
-    show_player_number(
+    at_site!(
         g,
-        #[cfg(test)]
-        10851,
+        sites::LOSE_LIFE_SITE_SHOW_PLAYER_NUMBER,
+        show_player_number(g)
     );
     g.cycles += 44;
     wait(g, 10, ClearGameOver)
-}
-
-pub(super) fn enter_score(g: &mut Game) -> Phase {
-    #[cfg(test)]
-    g.trace_call(ShowRanking);
-    g.cycles += 6;
-    RankScore
 }
 
 pub(super) fn show_ranking(g: &mut Game) -> Phase {
@@ -134,35 +113,34 @@ pub(super) fn retire_player(g: &mut Game) -> Phase {
 }
 
 pub(super) fn next_player(g: &mut Game) -> Phase {
+    use super::timing::TurnSlot;
     // Inactive slots still consume a turn in the rotation.
     let next = (g.state.player + 1) % GameState::PLAYER_SLOTS;
     g.state.player = next;
     if next >= g.state.player_count {
-        g.cycles += 18;
+        g.cycles += TurnSlot::Inactive.cycles();
         return NextPlayer;
     }
     if g.state.lives(next) == 0 {
-        g.cycles += 26;
+        g.cycles += TurnSlot::Eliminated.cycles();
         return NextPlayer;
     }
-    traced!(10893, load_player(g));
-    g.cycles += 34;
+    traced!(sites::NEXT_PLAYER_TO_LOAD_PLAYER, load_player(g));
+    g.cycles += TurnSlot::Playing.cycles();
     AnnouncePlayer
 }
 
 pub(super) fn place_player(g: &mut Game) -> Phase {
-    g.state.x = 60;
-    g.state.y = 32;
+    g.state.motion.place_at_spawn();
     g.state.set_pose(super::PlayerPose::Right);
     snapshot!(g, a = 6);
-    traced!(12090, draw_player(g));
-    [g.state.tile_x, g.state.tile_y] = [7, 2];
-    [g.state.offset_x, g.state.offset_y] = [7, 0];
+    traced!(sites::PLACE_PLAYER_TO_DRAW_PLAYER, draw_player(g));
+    g.state.motion.align_at_spawn();
     g.state.set_action(Action::Walk);
     g.state.face(super::Facing::Right);
-    traced!(12113, draw_life(g));
+    traced!(sites::PLACE_PLAYER_TO_DRAW_LIFE, draw_life(g));
     let next = g.pending.spawn.take().expect("spawn destination");
-    g.transition(next, 59)
+    g.transition(next.resume(), 59)
 }
 
 pub(super) fn spawn(g: &mut Game) -> Phase {
@@ -170,15 +148,11 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
         g.state.lift.reset();
         g.state.colour = SpriteColour::YELLOW;
         #[cfg(test)]
-        let mut calls = [11956, 11971].into_iter();
+        let mut calls = sites::LIFT_SPAWN.into_iter();
         for height in g.state.lift.y {
             #[cfg(test)]
             let call = calls.next().unwrap();
-            snapshot!(g, a = 5);
-            let image = traced!(call, select_sprite(g, 5));
-            snapshot!(g, x = g.state.lift.x, y = height);
-            let position = traced!(call + 7, pixel_position(g, g.state.lift.x, height));
-            traced!(call + 10, xor_sprite(g, position, image));
+            at_site!(g, call, super::actors::draw_lift(g, height));
         }
         g.cycles += 77;
     } else {
@@ -186,14 +160,13 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
     }
     g.state.duck.spawn();
     snapshot!(g, a = 0);
-    traced!(12000, draw_bird(g));
+    traced!(sites::SPAWN_TO_DRAW_BIRD, draw_bird(g));
     let difficulty = g.state.difficulty;
-    if difficulty == 1 {
-        g.state.hen_count = 0;
-    }
-    if difficulty >= 3 {
-        g.state.hen_count = 5;
-    }
+    g.state.hen_count = match difficulty {
+        0 | 2 => g.state.hen_count,
+        1 => 0,
+        _ => 5,
+    };
     g.cycles += 45 + 4 * u64::from(difficulty == 1 || difficulty >= 3);
     for i in 0..g.state.hen_count {
         #[cfg(test)]
@@ -216,7 +189,7 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
                 ..hen
             },
         );
-        traced!(12067, draw_hen(g, index));
+        traced!(sites::SPAWN_TO_DRAW_HEN, draw_hen(g, index));
         g.cycles += 75;
     }
     snapshot!(g, x = g.state.hen_count);

@@ -1,3 +1,10 @@
+use rustyegg::game::{LOGICAL_HEIGHT, LOGICAL_WIDTH};
+pub const WIDTH: usize = LOGICAL_WIDTH * 4;
+pub const HEIGHT: usize = LOGICAL_HEIGHT * 2;
+pub const COMPACT_WIDTH: usize = WIDTH / 2;
+#[cfg(windows)]
+pub const COMPACT_HEIGHT: usize = LOGICAL_HEIGHT;
+
 // Store pixels in the format consumed by each platform.
 pub const fn color(rgb: u32) -> u32 {
     let native = ((rgb & 1) << 16 | (rgb & 2) << 7 | (rgb & 4) >> 2) * 255;
@@ -21,11 +28,28 @@ pub struct Display {
     dirty_bands: u32,
 }
 
+#[cfg(windows)]
+pub struct Repaint<'a> {
+    pub frame: &'a [u32],
+    pub width: usize,
+    pub mask: u32,
+}
+
 impl Display {
+    #[cfg(windows)]
+    pub fn repaint(&self, size: (usize, usize)) -> Option<Repaint<'_>> {
+        let frame = self.compact_frame(size)?;
+        Some(Repaint {
+            frame,
+            width: size.0,
+            mask: self.dirty_bands(),
+        })
+    }
+
     #[cfg(windows)]
     pub fn desktop() -> Self {
         Self {
-            compact: vec![0; 320 * 256],
+            compact: vec![0; COMPACT_WIDTH * COMPACT_HEIGHT],
             ..Self::default()
         }
     }
@@ -38,7 +62,7 @@ impl Display {
             && !self.compact.is_empty()
             && (512..=1536).contains(&height)
             && height.is_multiple_of(128)
-            && width == height / 128 * 160
+            && width == height / 128 * LOGICAL_WIDTH
         {
             Some(&self.compact)
         } else {
@@ -52,6 +76,9 @@ impl Display {
     }
 
     pub fn update(&mut self, screen: &[u8], pixels: &mut [u32]) -> bool {
+        use rustyegg::game::{BAND_BYTES, BAND_HEIGHT, SCREEN_BYTES};
+        const _: () = assert!(SCREEN_BYTES == BAND_BYTES * u32::BITS as usize);
+        assert_eq!(screen.len(), SCREEN_BYTES);
         if self.previous == screen {
             return false;
         }
@@ -70,34 +97,35 @@ impl Display {
         self.previous.resize(screen.len(), 0);
         // Each eight-byte column holds two logical pixels across eight scanlines.
         for (band, (source, old)) in screen
-            .as_chunks::<640>()
+            .as_chunks::<BAND_BYTES>()
             .0
             .iter()
-            .zip(self.previous.as_chunks_mut::<640>().0)
+            .zip(self.previous.as_chunks_mut::<BAND_BYTES>().0)
             .enumerate()
         {
             if !first && source == old {
                 continue;
             }
             self.dirty_bands |= 1 << band;
-            for (x, column) in source.as_chunks::<8>().0.iter().enumerate() {
-                let offset = x * 8;
-                if !first && column == &old[offset..offset + 8] {
+            for (x, column) in source.as_chunks::<BAND_HEIGHT>().0.iter().enumerate() {
+                let offset = x * BAND_HEIGHT;
+                if !first && column == &old[offset..offset + BAND_HEIGHT] {
                     continue;
                 }
                 for (line, &byte) in column.iter().enumerate() {
                     if !first && old[offset + line] == byte {
                         continue;
                     }
-                    let start = (band * 8 + line) * 1280 + offset;
+                    let row = band * BAND_HEIGHT + line;
+                    let start = row * 2 * WIDTH + x * 8;
                     let pair = &self.pairs[byte as usize];
                     if !self.compact.is_empty() {
-                        let dest = (band * 8 + line) * 320 + offset / 2;
+                        let dest = row * COMPACT_WIDTH + x * 4;
                         self.compact[dest..dest + 4]
                             .copy_from_slice(&[pair[0], pair[0], pair[4], pair[4]]);
                     }
                     pixels[start..start + 8].copy_from_slice(pair);
-                    pixels[start + 640..start + 648].copy_from_slice(pair);
+                    pixels[start + WIDTH..start + WIDTH + 8].copy_from_slice(pair);
                 }
             }
             old.copy_from_slice(source);

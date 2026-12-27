@@ -1,3 +1,4 @@
+use super::assets::SpriteId;
 use super::state::SpriteColour;
 use bytemuck::Zeroable;
 
@@ -11,6 +12,16 @@ pub(super) struct Board(
 
 impl Board {
     pub(super) const TILE_SIZE: u8 = 8;
+    pub(super) const AFTER_WRAP: u8 = 128 + Self::TILE_SIZE;
+
+    pub(super) fn side_row(row: u8, height: u8) -> u8 {
+        match height {
+            0..Self::TILE_SIZE => row,
+            Self::TILE_SIZE..Self::AFTER_WRAP => row.wrapping_add(1),
+            _ => row.wrapping_sub(1),
+        }
+    }
+
     pub(super) const WIDTH: u8 = 20;
     pub(super) const HEIGHT: u8 = 25;
 
@@ -23,7 +34,11 @@ impl Board {
     }
 
     pub(super) fn tile(&self, x: u8, y: u8) -> Tile {
-        let cell = self.0[Self::offset(x, y)];
+        self.at(Self::offset(x, y))
+    }
+
+    pub(super) fn at(&self, index: usize) -> Tile {
+        let cell = self.0[index];
         #[cfg(test)]
         {
             Tile::from_byte(cell)
@@ -34,10 +49,10 @@ impl Board {
         }
     }
 
-    pub(super) fn set(&mut self, x: u8, y: u8, tile: Tile) {
+    pub(super) fn store(&mut self, index: usize, tile: Tile) {
         #[cfg(test)]
         let tile = tile.byte();
-        self.0[Self::offset(x, y)] = tile;
+        self.0[index] = tile;
     }
 }
 
@@ -48,10 +63,10 @@ pub(super) enum Pickup {
 }
 
 impl Pickup {
-    pub(super) fn sprite(self) -> u8 {
+    pub(super) fn sprite(self) -> SpriteId {
         match self {
-            Self::Egg => 3,
-            Self::Grain => 4,
+            Self::Egg => SpriteId::EGG,
+            Self::Grain => SpriteId::GRAIN,
         }
     }
     pub(super) fn colour(self) -> SpriteColour {
@@ -89,11 +104,11 @@ impl Tile {
         matches!(self, Self::Ladder | Self::PlatformLadder)
     }
 
-    pub(super) fn terrain_sprite(self) -> Option<u8> {
+    pub(super) fn terrain_sprite(self) -> Option<SpriteId> {
         match self {
-            Self::Platform => Some(1),
-            Self::Ladder => Some(2),
-            Self::PlatformLadder => Some(3),
+            Self::Platform => Some(SpriteId::PLATFORM),
+            Self::Ladder => Some(SpriteId::LADDER),
+            Self::PlatformLadder => Some(SpriteId::EGG),
             Self::Empty | Self::Item(..) => None,
         }
     }

@@ -59,29 +59,9 @@ pub(super) struct GameState {
     pub(super) extra_life: u8,
     #[cfg(not(test))]
     pub(super) extra_life: bool,
+    #[cfg(test)]
     pub(super) score_x: u8,
-    pub(super) x: u8,
-    pub(super) y: u8,
-    pub(super) tile_x: u8,
-    pub(super) tile_y: u8,
-    pub(super) offset_x: u8,
-    pub(super) offset_y: u8,
-    pub(super) dx: i8,
-    pub(super) dy: i8,
-    #[cfg(test)]
-    sprite: u8,
-    #[cfg(not(test))]
-    pose: PlayerPose,
-    #[cfg(not(test))]
-    action: Action,
-    #[cfg(test)]
-    pub(super) action: u8,
-    pub(super) age: u8,
-    pub(super) drift: i8,
-    #[cfg(test)]
-    facing: i8,
-    #[cfg(not(test))]
-    facing: Facing,
+    pub(super) motion: PlayerMotion,
     pub(super) difficulty: u8,
     #[cfg(test)]
     pub(super) record: u8,
@@ -174,62 +154,139 @@ pub(super) struct GameState {
     pub(super) pickup_note: [u8; 8],
     #[cfg(test)]
     graphics: [u8; 7340],
+    #[cfg(test)]
     pub(super) score_line: [u8; 2],
     #[cfg(test)]
     score_commands: [u8; 8],
+    #[cfg(test)]
     pub(super) name_line: [u8; 2],
     #[cfg(test)]
     name_commands: [u8; 58],
+    #[cfg(test)]
     pub(super) entered_name: [u8; 9],
     #[cfg(test)]
     menu_commands: [u8; 461],
+    #[cfg(test)]
     pub(super) palette: [u8; 2],
     #[cfg(test)]
     trailing: [u8; 1158],
     pub(super) screen: [u8; super::mode2::SCREEN_BYTES],
+    #[cfg(test)]
     pub(super) keyboard: [u8; 128],
     #[cfg(test)]
     pub(super) unused: [u8; 32640],
 }
 
+#[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
+#[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
+pub(super) struct PlayerMotion {
+    pub(super) x: u8,
+    pub(super) y: u8,
+    pub(super) tile_x: u8,
+    pub(super) tile_y: u8,
+    pub(super) offset_x: u8,
+    pub(super) offset_y: u8,
+    pub(super) dx: i8,
+    pub(super) dy: i8,
+    #[cfg(test)]
+    sprite: u8,
+    #[cfg(not(test))]
+    pose: PlayerPose,
+    #[cfg(not(test))]
+    action: Action,
+    #[cfg(test)]
+    pub(super) action: u8,
+    pub(super) age: u8,
+    pub(super) drift: i8,
+    #[cfg(test)]
+    facing: i8,
+    #[cfg(not(test))]
+    facing: Facing,
+}
+
+impl PlayerMotion {
+    pub(super) fn place_at_spawn(&mut self) {
+        self.x = 60;
+        self.y = 32;
+    }
+    pub(super) fn align_at_spawn(&mut self) {
+        [self.tile_x, self.tile_y] = [7, 2];
+        [self.offset_x, self.offset_y] = [7, 0];
+    }
+}
+
+// The comparison harness addresses both the original flat fields and RAM bytes.
 #[cfg(test)]
 impl std::ops::Deref for GameState {
-    type Target = [u8; 65536];
-    fn deref(&self) -> &Self::Target {
-        bytemuck::cast_ref(self)
+    type Target = PlayerMotion;
+    fn deref(&self) -> &PlayerMotion {
+        &self.motion
     }
 }
 #[cfg(test)]
 impl std::ops::DerefMut for GameState {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        bytemuck::cast_mut(self)
+    fn deref_mut(&mut self) -> &mut PlayerMotion {
+        &mut self.motion
+    }
+}
+#[cfg(test)]
+impl<I: std::slice::SliceIndex<[u8]>> std::ops::Index<I> for GameState {
+    type Output = I::Output;
+    fn index(&self, index: I) -> &Self::Output {
+        &bytemuck::bytes_of(self)[index]
+    }
+}
+#[cfg(test)]
+impl<I: std::slice::SliceIndex<[u8]>> std::ops::IndexMut<I> for GameState {
+    fn index_mut(&mut self, index: I) -> &mut Self::Output {
+        &mut bytemuck::bytes_of_mut(self)[index]
+    }
+}
+#[cfg(test)]
+impl GameState {
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, u8> {
+        self[..].iter()
+    }
+    pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, u8> {
+        self[..].iter_mut()
     }
 }
 
 impl GameState {
-    pub(super) fn player_sprite(&self) -> u8 {
+    pub(super) fn player_sprite(&self) -> super::assets::SpriteId {
         #[cfg(test)]
         {
-            self.sprite
+            super::assets::SpriteId::from_code(self.motion.sprite)
         }
         #[cfg(not(test))]
         {
-            self.pose.sprite()
+            self.motion.pose.sprite()
         }
     }
 
     pub(super) fn set_pose(&mut self, pose: PlayerPose) {
         #[cfg(test)]
         {
-            self.sprite = pose.sprite();
+            self.motion.sprite = pose.sprite().code();
         }
         #[cfg(not(test))]
         {
-            self.pose = pose;
+            self.motion.pose = pose;
         }
     }
 
     pub(super) const PLAYER_SLOTS: u8 = 4;
+
+    pub(super) fn finish_bonus(&mut self) {
+        #[cfg(test)]
+        {
+            self.bonus_done = self.bonus_done.wrapping_add(1);
+        }
+        #[cfg(not(test))]
+        {
+            self.bonus_done = true;
+        }
+    }
 
     pub(super) fn bonus_finished(&self) -> bool {
         #[cfg(test)]
@@ -245,10 +302,10 @@ impl GameState {
     pub(super) fn action(&self) -> Action {
         #[cfg(not(test))]
         {
-            self.action
+            self.motion.action
         }
         #[cfg(test)]
-        match self.action {
+        match self.motion.action {
             0 => Action::Walk,
             1 => Action::Climb,
             2 => Action::Jump,
@@ -260,11 +317,11 @@ impl GameState {
     pub(super) fn set_action(&mut self, action: Action) {
         #[cfg(not(test))]
         {
-            self.action = action;
+            self.motion.action = action;
         }
         #[cfg(test)]
         {
-            self.action = action as u8;
+            self.motion.action = action as u8;
         }
     }
 
@@ -302,7 +359,7 @@ impl GameState {
             self.hen_bytes[1][index] = hen.y;
             self.hen_bytes[2][index] = hen.col;
             self.hen_bytes[3][index] = hen.row;
-            self.hen_bytes[4][index] = hen.phase as u8;
+            self.hen_bytes[4][index] = hen.phase.byte();
             self.hen_bytes[5][index] = hen.pose as u8;
             self.hen_bytes[6][index] = hen.direction as u8;
         }
@@ -342,6 +399,30 @@ impl GameState {
         }
     }
 
+    pub(super) fn player_slot(player: u8) -> usize {
+        assert!(player < Self::PLAYER_SLOTS);
+        usize::from(player)
+    }
+
+    pub(super) fn score_origin(&self) -> u8 {
+        #[cfg(test)]
+        {
+            self.score_x
+        }
+        #[cfg(not(test))]
+        {
+            Self::panel_origin(self.player) - 14
+        }
+    }
+
+    pub(super) fn panel_origin(player: u8) -> u8 {
+        27 + 34 * player
+    }
+
+    pub(super) fn level_number(&self) -> u8 {
+        self.level.wrapping_add(1)
+    }
+
     pub(super) fn reset_players(&mut self) {
         #[cfg(test)]
         {
@@ -358,18 +439,18 @@ impl GameState {
     pub(super) fn lives(&self, player: u8) -> u8 {
         #[cfg(test)]
         {
-            self.lives[usize::from(player)]
+            self.lives[Self::player_slot(player)]
         }
         #[cfg(not(test))]
         {
-            self.records[usize::from(player)].lives
+            self.records[Self::player_slot(player)].lives
         }
     }
 
     pub(super) fn active_lives_mut(&mut self) -> &mut u8 {
         #[cfg(test)]
         {
-            &mut self.lives[usize::from(self.player)]
+            &mut self.lives[Self::player_slot(self.player)]
         }
         #[cfg(not(test))]
         {
@@ -380,42 +461,40 @@ impl GameState {
     pub(super) fn load_turn(&mut self) {
         #[cfg(test)]
         {
-            self.level = self.levels[usize::from(self.player)];
+            self.level = self.levels[Self::player_slot(self.player)];
         }
         #[cfg(not(test))]
         {
             self.level = self.active_record().level;
         }
-        let PlayerRecord {
-            score,
-            bonus,
-            bonus_done,
-            ..
-        } = *self.active_record();
-        (self.score, self.bonus, self.bonus_done) = (score, bonus, bonus_done);
+        let turn = self.active_record().turn;
+        self.score = turn.score;
+        self.bonus = turn.bonus;
+        self.bonus_done = turn.bonus_done;
     }
 
     pub(super) fn save_turn(&mut self) {
         #[cfg(test)]
         {
-            self.levels[usize::from(self.player)] = self.level;
+            self.levels[Self::player_slot(self.player)] = self.level;
         }
         #[cfg(not(test))]
         {
             self.active_record_mut().level = self.level;
         }
-        let record = &mut self.records[usize::from(self.player)];
-        record.score = self.score;
-        record.bonus = self.bonus;
-        record.bonus_done = self.bonus_done;
+        self.active_record_mut().turn = super::player::Turn {
+            score: self.score,
+            bonus: self.bonus,
+            bonus_done: self.bonus_done,
+        };
     }
 
     pub(super) fn active_record(&self) -> &PlayerRecord {
-        &self.records[usize::from(self.player)]
+        &self.records[Self::player_slot(self.player)]
     }
 
     pub(super) fn active_record_mut(&mut self) -> &mut PlayerRecord {
-        &mut self.records[usize::from(self.player)]
+        &mut self.records[Self::player_slot(self.player)]
     }
 
     pub(super) fn record_death(&mut self) {
@@ -447,7 +526,7 @@ impl GameState {
     pub(super) fn facing(&self) -> Facing {
         #[cfg(test)]
         {
-            match self.facing.cmp(&0) {
+            match self.motion.facing.cmp(&0) {
                 std::cmp::Ordering::Less => Facing::Left,
                 std::cmp::Ordering::Equal => Facing::Front,
                 std::cmp::Ordering::Greater => Facing::Right,
@@ -455,25 +534,27 @@ impl GameState {
         }
         #[cfg(not(test))]
         {
-            self.facing
+            self.motion.facing
         }
     }
 
     pub(super) fn face(&mut self, facing: Facing) {
         #[cfg(test)]
         {
-            self.facing = facing as i8;
+            self.motion.facing = facing as i8;
         }
         #[cfg(not(test))]
         {
-            self.facing = facing;
+            self.motion.facing = facing;
         }
     }
 
     pub(super) fn pickup_position(&self) -> (u8, u8) {
         (
-            self.tile_x,
-            self.tile_y.wrapping_add(u8::from(self.offset_y >= 4)),
+            self.motion.tile_x,
+            self.motion
+                .tile_y
+                .wrapping_add(u8::from(self.motion.offset_y >= 4)),
         )
     }
 }

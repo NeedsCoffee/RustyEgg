@@ -3,9 +3,11 @@ use Key::*;
 pub use minifb::Key;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use rustyegg::game::Game;
+#[cfg(all(test, not(any(native_windows, target_arch = "wasm32"))))]
+use std::fs;
 use std::io;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
-use std::{fs, path::Path};
+use std::path::Path;
 // One scan order for every backend. Columns are the saved key name, BBC
 // key number and physical Win32 scan code (bit 8 marks extended keys).
 macro_rules! keyboard {
@@ -93,8 +95,7 @@ pub fn named_keys() -> impl Iterator<Item = (Key, u8, &'static str)> {
         .map(|(&(key, code), name)| (key, code, name))
 }
 
-// Stored in BBC addresses &61 through &65.
-const ACTIONS: [&str; 5] = ["Right", "Left", "Down", "Up", "Jump"];
+use rustyegg::game::Control;
 
 pub fn parse(text: &str) -> Option<[u8; 5]> {
     let mut lines = text.lines();
@@ -104,24 +105,23 @@ pub fn parse(text: &str) -> Option<[u8; 5]> {
     let mut keys = [None; 5];
     for line in lines {
         let (action, name) = line.split_once('=')?;
-        let i = ACTIONS.iter().position(|a| *a == action)?;
+        let i = Control::POLL.iter().position(|a| a.name() == action)?;
         let (key, code, _) = named_keys().find(|&(_, _, label)| label == name)?;
         if key == H || keys[i].is_some() || keys.contains(&Some(code)) {
             return None;
         }
         keys[i] = Some(code);
     }
-    if keys.contains(&None) {
+    let [Some(right), Some(left), Some(down), Some(up), Some(jump)] = keys else {
         return None;
-    }
-    Some(keys.map(Option::unwrap))
+    };
+    Some([right, left, down, up, jump])
 }
 
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
-    let text = match fs::read_to_string(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        other => other?,
+    let Some(text) = crate::storage::read_optional(path)? else {
+        return Ok(());
     };
     game.restore_keys_on_boot(parse(&text).ok_or(io::ErrorKind::InvalidData)?);
     Ok(())
@@ -129,11 +129,11 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
 
 pub fn encode(keys: [u8; 5]) -> io::Result<String> {
     let mut text = String::from("[Keys]\n");
-    for (action, code) in ACTIONS.into_iter().zip(keys) {
+    for (action, code) in Control::POLL.into_iter().zip(keys) {
         let (_, _, name) = named_keys()
             .find(|&(_, k, _)| k == code)
             .ok_or(io::ErrorKind::InvalidData)?;
-        text.push_str(action);
+        text.push_str(action.name());
         text.push('=');
         text.push_str(name);
         text.push('\n');
@@ -170,5 +170,33 @@ fn saved_keys_survive_restart() {
     );
     for invalid in ["H", "W", "Unknown", ""] {
         assert!(parse(&text.replace("Down=S", &format!("Down={invalid}"))).is_none());
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", linux_console))]
+pub struct KeyState<const COUNT: usize> {
+    pub held: [bool; COUNT],
+    pub pressed: [bool; COUNT],
+}
+
+#[cfg(any(target_arch = "wasm32", linux_console))]
+impl<const COUNT: usize> KeyState<COUNT> {
+    pub fn new() -> Self {
+        Self {
+            held: [false; COUNT],
+            pressed: [false; COUNT],
+        }
+    }
+    pub fn feed(&mut self, key: usize, down: bool) {
+        self.pressed[key] |= down && !self.held[key];
+        self.held[key] = down;
+    }
+    pub fn clear_edges(&mut self) {
+        self.pressed.fill(false);
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn reset(&mut self) {
+        self.held.fill(false);
+        self.clear_edges();
     }
 }

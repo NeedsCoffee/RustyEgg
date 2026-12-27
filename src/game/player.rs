@@ -1,3 +1,4 @@
+use super::assets::SpriteId;
 use super::{Score, board::Pickup, state::Facing};
 use bytemuck::Zeroable;
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
@@ -7,12 +8,7 @@ pub(super) struct PlayerRecord {
     pub(super) lives: u8,
     #[cfg(not(test))]
     pub(super) level: u8,
-    pub(super) score: Score,
-    pub(super) bonus: [u8; 3],
-    #[cfg(not(test))]
-    pub(super) bonus_done: bool,
-    #[cfg(test)]
-    pub(super) bonus_done: u8,
+    pub(super) turn: Turn,
     #[cfg(test)]
     reserved: [u8; 4],
     #[cfg(test)]
@@ -21,6 +17,17 @@ pub(super) struct PlayerRecord {
     pickups: [[bool; 16]; 2],
     #[cfg(test)]
     spare: [u8; 16],
+}
+
+#[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
+#[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
+pub(super) struct Turn {
+    pub(super) score: Score,
+    pub(super) bonus: [u8; 3],
+    #[cfg(not(test))]
+    pub(super) bonus_done: bool,
+    #[cfg(test)]
+    pub(super) bonus_done: u8,
 }
 
 impl PlayerRecord {
@@ -80,8 +87,17 @@ impl PlayerPose {
         }
     }
 
-    pub(super) fn sprite(self) -> u8 {
-        const FIRST_PLAYER: u8 = 6;
-        FIRST_PLAYER + self as u8
+    pub(super) fn sprite(self) -> SpriteId {
+        match self {
+            Self::Right => SpriteId::from_code(6),
+            Self::RightStep => SpriteId::from_code(7),
+            Self::RightStride => SpriteId::from_code(8),
+            Self::Left => SpriteId::from_code(9),
+            Self::LeftStep => SpriteId::from_code(10),
+            Self::LeftStride => SpriteId::from_code(11),
+            Self::Front => SpriteId::from_code(12),
+            Self::ClimbStep => SpriteId::from_code(13),
+            Self::ClimbStride => SpriteId::from_code(14),
+        }
     }
 }

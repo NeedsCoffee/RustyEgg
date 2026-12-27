@@ -1,9 +1,13 @@
 //! BBC Mode 2 stores two interleaved pixels per byte in eight-scanline bands.
-const WIDTH: usize = 160;
-const HEIGHT: usize = 256;
-const BAND_HEIGHT: usize = 8;
-const BAND_BYTES: usize = WIDTH / 2 * BAND_HEIGHT;
-pub(super) const SCREEN_BYTES: usize = WIDTH / 2 * HEIGHT;
+pub(super) const INITIALISE: [u8; 4] = [22, 2, 5, 5];
+pub(super) const CLEAR_GRAPHICS: u8 = 16;
+pub(super) const RESET_WINDOWS: u8 = 26;
+pub(super) const BELL: u8 = 7;
+pub const WIDTH: usize = 160;
+pub const HEIGHT: usize = 256;
+pub const BAND_HEIGHT: usize = 8;
+pub const BAND_BYTES: usize = WIDTH / 2 * BAND_HEIGHT;
+pub const SCREEN_BYTES: usize = WIDTH / 2 * HEIGHT;
 
 pub(super) fn column_offset(x: usize) -> usize {
     x / 2 * BAND_HEIGHT
@@ -23,9 +27,104 @@ pub(super) fn next_row(offset: usize) -> (usize, bool) {
     (offset + stride, band_end)
 }
 
-pub(super) fn clear_window(
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Window {
+    left: usize,
+    top: usize,
+    right: usize,
+    bottom: usize,
+}
+
+impl Window {
+    const FULL: Self = Self {
+        left: 0,
+        top: 0,
+        right: WIDTH - 1,
+        bottom: HEIGHT - 1,
+    };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Decoder {
+    bytes: [u8; 10],
+    used: usize,
+    pub(super) cursor: (usize, usize),
+    ink: u8,
+    bounds: Window,
+}
+
+impl Default for Decoder {
+    fn default() -> Self {
+        Self {
+            bytes: [0; 10],
+            used: 0,
+            cursor: (0, 0),
+            ink: 7,
+            bounds: Window::FULL,
+        }
+    }
+}
+
+impl Decoder {
+    pub(super) fn at_command_start(&self) -> bool {
+        self.used == 0
+    }
+    pub(super) fn write(&mut self, screen: &mut [u8; SCREEN_BYTES], b: u8) {
+        self.bytes[self.used] = b;
+        self.used += 1;
+        let v = &self.bytes[..self.used];
+        let len = match v[0] {
+            17 | 22 => 2,
+            18 | 31 => 3,
+            19 | 25 => 6,
+            23 => 10,
+            24 => 9,
+            28 | 29 => 5,
+            _ => 1,
+        };
+        if v.len() < len {
+            return;
+        }
+        let coord = |i: usize| usize::from(u16::from_le_bytes([v[i], v[i + 1]]));
+        match v[0] {
+            22 | 26 => {
+                self.bounds = Window::FULL;
+                if v[0] == 22 {
+                    screen.fill(0);
+                }
+            }
+            24 => {
+                self.bounds = Window {
+                    left: coord(1) / 8,
+                    top: HEIGHT - 1 - coord(7) / 4,
+                    right: coord(5) / 8,
+                    bottom: HEIGHT - 1 - coord(3) / 4,
+                };
+            }
+            16 => clear_window(screen, self.bounds),
+            18 => self.ink = v[2],
+            25 => self.cursor = (coord(2) / 8, HEIGHT - 1 - coord(4) / 4),
+            13 => self.cursor.0 = 0,
+            10 => self.cursor.1 += 8,
+            32..=127 => {
+                draw_character(screen, self.cursor, b, self.ink);
+                self.cursor.0 += 8;
+            }
+            _ => {}
+        }
+        self.used = 0;
+        self.bytes.fill(0);
+    }
+}
+
+fn clear_window(
     screen: &mut [u8; SCREEN_BYTES],
-    (left, top, right, bottom): (usize, usize, usize, usize),
+    Window {
+        left,
+        top,
+        right,
+        bottom,
+    }: Window,
 ) {
     // Clearing includes both pixels in each boundary byte.
     for y in top..=bottom {
@@ -62,4 +161,32 @@ pub(super) fn draw_character(
             }
         }
     }
+}
+
+pub(super) struct PixelPosition {
+    pub(super) offset: usize,
+    pub(super) half: u8,
+}
+
+impl PixelPosition {
+    pub(super) fn from_game(x: u8, y: u8) -> Self {
+        Self {
+            offset: offset(usize::from(x), HEIGHT - 1 - usize::from(y)),
+            half: x % 2,
+        }
+    }
+}
+
+pub(super) fn xor_pixel(
+    screen: &mut [u8; SCREEN_BYTES],
+    base: usize,
+    pixel: usize,
+    mask: u8,
+) -> (usize, Option<u8>) {
+    let dst = base + column_offset(pixel);
+    let written = screen.get_mut(dst).map(|byte| {
+        *byte ^= mask;
+        *byte
+    });
+    (dst, written)
 }

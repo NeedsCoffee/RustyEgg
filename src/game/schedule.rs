@@ -1,11 +1,11 @@
 use bytemuck::Zeroable;
 
-#[repr(C)]
-#[derive(Default, Clone, Copy, Zeroable, bytemuck::Pod, PartialEq, Eq)]
+#[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
+#[derive(Default, Clone, Copy, Zeroable, PartialEq, Eq)]
 pub(super) struct Schedule {
     hen: u8,
     last: u8,
-    pub(super) tick: u8,
+    tick: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -16,6 +16,10 @@ pub(super) enum Update {
 }
 
 impl Schedule {
+    #[cfg(test)]
+    pub(super) fn tick(self) -> u8 {
+        self.tick
+    }
     pub(super) fn new(difficulty: u8) -> Self {
         // Empty slots still consume a turn on levels with fewer hens.
         Self {

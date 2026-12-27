@@ -4,9 +4,7 @@ use windows_sys::Win32::Graphics::Gdi::*;
 // full submission when the client and source dimensions are unchanged.
 pub fn bands(
     hwnd: windows_sys::Win32::Foundation::HWND,
-    frame: &[u32],
-    width: usize,
-    mask: u32,
+    crate::display::Repaint { frame, width, mask }: crate::display::Repaint<'_>,
 ) -> bool {
     if mask.count_ones() >= 20 {
         return false;
@@ -22,21 +20,30 @@ pub fn bands(
     }
 }
 
-fn paint(dc: HDC, frame: &[u32], width: usize, mut mask: u32) -> bool {
+fn band_runs(mut mask: u32) -> impl Iterator<Item = (u32, u32)> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let first = mask.trailing_zeros();
+        let count = (mask >> first).trailing_ones();
+        mask &= u32::MAX.checked_shl(first + count).unwrap_or(0);
+        Some((first, count))
+    })
+}
+
+fn paint(dc: HDC, frame: &[u32], width: usize, mask: u32) -> bool {
     let mut info = BITMAPINFO::default();
     let header = &mut info.bmiHeader;
     header.biSize = size_of::<BITMAPINFOHEADER>() as u32;
     header.biPlanes = 1;
     header.biBitCount = 32;
-    header.biWidth = 320;
-    let scale = width as i32 / 160;
-    while mask != 0 {
-        let first = mask.trailing_zeros();
-        let count = (mask >> first).trailing_ones();
-        mask &= u32::MAX.checked_shl(first + count).unwrap_or(0);
+    header.biWidth = crate::display::COMPACT_WIDTH as i32;
+    let scale = width as i32 / rustyegg::game::LOGICAL_WIDTH as i32;
+    for (first, count) in band_runs(mask) {
         info.bmiHeader.biHeight = -(count as i32) * 8;
         // Eight source rows map to exactly four scale units, even at odd scales.
-        const BAND: usize = 320 * 8;
+        const BAND: usize = crate::display::COMPACT_WIDTH * rustyegg::game::BAND_HEIGHT;
         let rows = &frame[first as usize * BAND..(first + count) as usize * BAND];
         let copied = unsafe {
             StretchDIBits(
@@ -47,7 +54,7 @@ fn paint(dc: HDC, frame: &[u32], width: usize, mut mask: u32) -> bool {
                 count as i32 * 4 * scale,
                 0,
                 0,
-                320,
+                crate::display::COMPACT_WIDTH as i32,
                 count as i32 * 8,
                 rows.as_ptr().cast(),
                 &info,

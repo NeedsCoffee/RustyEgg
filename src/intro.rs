@@ -10,6 +10,14 @@ const FIELDS: &[u16] = &[
     1190, 1191, 1192,
 ];
 
+pub const FIELD_HZ: u32 = 50;
+pub const LAST_FIELD: u16 = FIELDS[FIELDS.len() - 1];
+
+pub struct Progress {
+    pub changed: bool,
+    pub complete: bool,
+}
+
 pub struct Intro {
     next: usize,
 }
@@ -17,16 +25,22 @@ impl Intro {
     pub fn new() -> Self {
         Self { next: 0 }
     }
+    #[cfg(test)]
     pub fn skip(&mut self, pixels: &mut [u32]) {
-        self.display(usize::MAX, pixels);
+        self.display(usize::from(LAST_FIELD), pixels);
     }
     pub fn pending(&self, field: usize) -> bool {
         FIELDS
             .get(self.next)
             .is_some_and(|&t| usize::from(t) <= field)
     }
+    #[cfg(test)]
     pub fn display(&mut self, field: usize, pixels: &mut [u32]) -> bool {
-        if self.pending(field) {
+        self.advance(field, pixels).complete
+    }
+    pub fn advance(&mut self, field: usize, pixels: &mut [u32]) -> Progress {
+        let changed = self.pending(field);
+        if changed {
             self.next = FIELDS.partition_point(|&t| usize::from(t) <= field);
             let t = usize::from(FIELDS[self.next - 1]);
             pixels.fill(color(0));
@@ -43,7 +57,10 @@ impl Intro {
                 _ => loader_text::instructions(pixels, t),
             }
         }
-        self.next == FIELDS.len()
+        Progress {
+            changed,
+            complete: self.next == FIELDS.len(),
+        }
     }
 }
 #[test]

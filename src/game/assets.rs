@@ -1047,13 +1047,13 @@ pub(super) enum Caption {
     Selection,
     Pause,
     Scores,
-    ScoreLine,
-    NameLine,
+    ScoreLine(u16),
+    NameLine(u16),
     EnterName,
     GetReady,
     GameOver,
     Player,
-    Palette,
+    Palette([u8; 2]),
     PlayerCount,
     Instructions,
     Tab,
@@ -1083,13 +1083,13 @@ Self::Keys=>(b"\x19\x04\x00\x02 \x03\x12\x00\x04KEYS\x12\x00\x08",9),
 Self::Selection=>(b"\x10\x12\x00\x04\x19\x04\xe0\x01\xb6\x03K E Y\x19\x04`\x00R\x03S E L E C T I O N\x12\x00\x02",0),
 Self::Pause=>(b"\x12\x00\x02\x19\x04@\x00\x18\x01Hold .. 'H'\x19\x04\x00\x00\xc8\x00Abort .. Escape +'H'",0),
 Self::Scores=>(b"\x12\x00\x01\x19\x04 \x01 \x03HIGH SCORES\x12\x00\x03",0),
-Self::ScoreLine=>(b"\x19\x04 \x00\x00\x00",0),
-Self::NameLine=>(b"\x12\x00\x01\x19\x04\xa0\x02\x00\x00>",0),
+Self::ScoreLine(_)=>(b"\x19\x04 \x00\x00\x00",0),
+Self::NameLine(_)=>(b"\x12\x00\x01\x19\x04\xa0\x02\x00\x00>",0),
 Self::EnterName=>(b"\x18\x00\x00\x00\x00\xff\x04|\x03\x10\x1a\x12\x00\x01\x19\x04\xa0\x00\xa0\x00ENTER YOUR NAME\x19\x04\x80\x01d\x00\x12\x00\x02Player ",0),
 Self::GetReady=>(b"\x10\x19\x04`\x01\xf4\x01\x12\x00\x04Get Ready\x12\x00\x08",0),
 Self::GameOver=>(b"\x18\x00\x01P\x01\x00\x04\x14\x02\x10\x1a\x19\x04`\x01\xf4\x01\x12\x00\x08GAME OVER",0),
 Self::Player=>(b"\x19\x04\x80\x01\x90\x01Player ",0),
-Self::Palette=>(b"\x13\x00\x00\x00\x00\x00",0),
+Self::Palette(_)=>(b"\x13\x00\x00\x00\x00\x00",0),
 Self::PlayerCount=>(b"\x10\x19\x04 \x00\xf4\x01How many players? ",0),
 Self::Instructions=>(b"\x19\x04\x80\x00d\x00\x12\x00\x04Press \x12\x00\x08S \x12\x00\x04to start\x19\x04\x80\x002\x00\x12\x00\x08K \x12\x00\x04to change keys",0),
 Self::Tab=>(b"Tab",0),
@@ -1120,13 +1120,13 @@ Self::UpArrow=>(b"Up Arrow",0),
             Self::Selection => 2738,
             Self::Pause => 3081,
             Self::Scores => 10559,
-            Self::ScoreLine => 10583,
-            Self::NameLine => 10590,
+            Self::ScoreLine(_) => 10583,
+            Self::NameLine(_) => 10590,
             Self::EnterName => 10601,
             Self::GetReady => 10930,
             Self::GameOver => 10900,
             Self::Player => 10953,
-            Self::Palette => 11126,
+            Self::Palette(_) => 11126,
             Self::PlayerCount => 11332,
             Self::Instructions => 11596,
             Self::Tab => 2854,
@@ -1163,3 +1163,44 @@ pub(super) const DEATH_NOTES: [[u8; 2]; 16] = [
     [49, 1],
     [53, 1],
 ];
+
+#[derive(Clone, Copy)]
+pub(super) struct SpriteId(u8);
+
+impl SpriteId {
+    pub(super) const PLATFORM: Self = Self(1);
+    pub(super) const LADDER: Self = Self(2);
+    pub(super) const EGG: Self = Self(3);
+    pub(super) const GRAIN: Self = Self(4);
+    pub(super) const LIFT: Self = Self(5);
+    pub(super) const HUD: [Self; 6] = [Self(41), Self(42), Self(43), Self(44), Self(45), Self(46)];
+    pub(super) const LIFE: Self = Self(47);
+    pub(super) const TITLE: [Self; 10] = [
+        Self(48),
+        Self(49),
+        Self(50),
+        Self(48),
+        Self(51),
+        Self(52),
+        Self(53),
+        Self(53),
+        Self(54),
+        Self(54),
+    ];
+    pub(super) fn cage(released: bool) -> Self {
+        if released { Self(20) } else { Self(19) }
+    }
+    pub(super) fn digit(value: u8) -> Self {
+        Self(value.wrapping_add(31))
+    }
+    pub(super) fn from_code(code: u8) -> Self {
+        Self(code)
+    }
+    #[cfg(test)]
+    pub(super) fn code(self) -> u8 {
+        self.0
+    }
+    pub(super) fn image(self) -> &'static Sprite {
+        &SPRITES[usize::from(self.0) - 1]
+    }
+}

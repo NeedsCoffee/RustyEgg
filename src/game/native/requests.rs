@@ -5,22 +5,40 @@ use super::Phase::{self, *};
 use super::Request;
 
 // A host request can pause the simulation until a later frame.
-pub(super) fn await_host(g: &mut Game, request: Phase, next: Phase, cycles: u64) -> Phase {
+pub(super) fn await_host(g: &mut Game, request: Request, next: Phase, cycles: u64) -> Phase {
     debug_assert!(g.pending.host.is_none());
-    g.pending.host = Some(next);
+    let phase = match request {
+        Request::DelayFor(_) => Delay,
+        Request::Key(_) | Request::Modifier(_) | Request::FirstKey | Request::KeyboardBarrier => {
+            KeyboardRequest
+        }
+        Request::Sound(_) | Request::Name => SystemRequest,
+        #[cfg(test)]
+        Request::Clock | Request::SystemBarrier => SystemRequest,
+        Request::None => unreachable!("idle host operation"),
+    };
+    #[cfg(test)]
+    {
+        g.request = request;
+        g.pending.host = Some(next);
+    }
+    #[cfg(not(test))]
+    {
+        g.pending.host = Some((request, next));
+    }
     #[cfg(test)]
     g.trace_call(next);
     g.cycles += cycles;
-    request
+    phase
 }
 
 pub(super) fn poll_key(g: &mut Game, key: FixedKey, next: Phase) -> Phase {
-    g.request = Request::Key(key as u8);
+    let operation = Request::Key(key as u8);
     snapshot!(g, x = !(key as u8), y = 255, a = g.nz(129));
-    await_host(g, KeyboardRequest, next, 12)
+    await_host(g, operation, next, 12)
 }
 pub(super) fn sound(g: &mut Game, note: Note, next: Phase) -> Phase {
-    g.request = Request::Sound(note);
+    let operation = Request::Sound(note);
     snapshot!(
         g,
         x = match next {
@@ -31,10 +49,10 @@ pub(super) fn sound(g: &mut Game, note: Note, next: Phase) -> Phase {
         y = 12,
         a = g.nz(7)
     );
-    await_host(g, SystemRequest, next, 12)
+    await_host(g, operation, next, 12)
 }
 pub(super) fn wait(g: &mut Game, units: u8, next: Phase) -> Phase {
-    g.request = Request::DelayFor(units);
+    let operation = Request::DelayFor(units);
     snapshot!(g, a = g.nz(units));
-    await_host(g, Delay, next, 8)
+    await_host(g, operation, next, 8)
 }

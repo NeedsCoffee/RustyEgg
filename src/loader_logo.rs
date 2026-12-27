@@ -1,10 +1,18 @@
 use crate::display::color;
 
 type Point = (i32, i32);
+struct Ray {
+    field: usize,
+    clip: i32,
+    triangle: (i32, i32, i32, i32),
+}
 struct Canvas {
     ink: Vec<u8>,
 }
 impl Canvas {
+    fn project(x: i32, y: i32) -> Point {
+        (81 + x.div_euclid(8), 131 - y.div_euclid(4))
+    }
     fn span(&mut self, y: i32, left: i32, right: i32, c: u8) {
         self.ink[(y * 160 + left) as usize..=(y * 160 + right) as usize].fill(c);
     }
@@ -57,41 +65,35 @@ impl Canvas {
     }
 
     fn logo(&mut self) {
-        let point = |x: i32, y: i32| (81 + x.div_euclid(8), 131 - y.div_euclid(4));
         let vertices = include_bytes!(concat!(env!("OUT_DIR"), "/logo.bin"))
             .as_chunks::<2>()
             .0;
-        let vertex = |i: usize| {
-            let [x, y] = vertices[i];
-            (x as i32, y as i32)
+        let vertex = |[x, y]: [u8; 2]| (i32::from(x), i32::from(y));
+        let (inner, rings) = vertices.split_at(16);
+        let [small, middle, outer, ..] = rings.as_chunks::<25>().0 else {
+            unreachable!()
         };
-        // Two triangle fans, then three strips around the perimeter.
-        for (base, count, ink) in [(66, 24, 4), (0, 15, 3)] {
-            for i in 0..count {
-                self.triangle(
-                    point(0, 0),
-                    vertex(base + i),
-                    vertex(base + (i + 1) % count),
-                    ink,
-                );
+        // Each generated ring includes one extra endpoint for the strips.
+        for (fan, ink) in [(&outer[..24], 4), (&inner[..15], 3)] {
+            for pair in fan.iter().zip(fan.iter().cycle().skip(1)) {
+                self.triangle(Self::project(0, 0), vertex(*pair.0), vertex(*pair.1), ink);
             }
         }
-        for base in [16, 41, 66] {
-            let mut a = vertex(base + 24);
-            let mut b = vertex(base);
-            for i in 0..=25 {
-                let c = vertex(base + i % 24);
+        for ring in [small, middle, outer] {
+            let mut a = vertex(ring[24]);
+            let mut b = vertex(ring[0]);
+            for c in ring[..24].iter().copied().cycle().take(26).map(vertex) {
                 self.triangle(a, b, c, 3);
                 a = b;
                 b = c;
             }
         }
         for (x, ch) in [(-188, b'A'), (-104, b'F'), (48, b'A'), (128, b'F')] {
-            let (x, y) = point(x, 16);
+            let (x, y) = Self::project(x, 16);
             self.text(x, y, &[ch], 3, [160; 7]);
         }
         for (i, &ch) in b"SOFTWARE".iter().enumerate() {
-            let (x, y) = point(-32, [188, 156, 104, 72, -48, -80, -128, -160][i]);
+            let (x, y) = Self::project(-32, [188, 156, 104, 72, -48, -80, -128, -160][i]);
             self.text(x, y, &[ch], 3, [160; 7]);
         }
     }
@@ -140,43 +142,103 @@ impl Canvas {
     }
     // DATA 780-930. Each triangle ends on the 45-degree diagonal.
     fn rays(&mut self, t: usize) {
-        let data: [(i32, i32, i32, i32); 16] = [
-            (180, 190, 280, 310),
-            (185, -190, -280, 310),
-            (-185, -190, -280, -310),
-            (-180, 190, 280, -310),
-            (130, 140, 200, 220),
-            (130, -140, -200, 220),
-            (-130, -140, -200, -220),
-            (-133, 140, 200, -220),
-            (75, 85, 145, 160),
-            (78, -85, -145, 160),
-            (-78, -85, -145, -160),
-            (-75, 85, 145, -160),
-            (20, 20, 90, 97),
-            (20, -20, -90, 97),
-            (-20, -20, -90, -97),
-            (-20, 20, 90, -97),
+        // Field, first visible line, triangle coordinates.
+        let rays = [
+            Ray {
+                field: 574,
+                clip: 0,
+                triangle: (180, 190, 280, 310),
+            },
+            Ray {
+                field: 575,
+                clip: 0,
+                triangle: (185, -190, -280, 310),
+            },
+            Ray {
+                field: 576,
+                clip: 0,
+                triangle: (-185, -190, -280, -310),
+            },
+            Ray {
+                field: 578,
+                clip: 0,
+                triangle: (-180, 190, 280, -310),
+            },
+            Ray {
+                field: 593,
+                clip: 0,
+                triangle: (130, 140, 200, 220),
+            },
+            Ray {
+                field: 593,
+                clip: 180,
+                triangle: (130, -140, -200, 220),
+            },
+            Ray {
+                field: 595,
+                clip: 0,
+                triangle: (-130, -140, -200, -220),
+            },
+            Ray {
+                field: 596,
+                clip: 0,
+                triangle: (-133, 140, 200, -220),
+            },
+            Ray {
+                field: 611,
+                clip: 0,
+                triangle: (75, 85, 145, 160),
+            },
+            Ray {
+                field: 612,
+                clip: 0,
+                triangle: (78, -85, -145, 160),
+            },
+            Ray {
+                field: 613,
+                clip: 0,
+                triangle: (-78, -85, -145, -160),
+            },
+            Ray {
+                field: 614,
+                clip: 97,
+                triangle: (-75, 85, 145, -160),
+            },
+            Ray {
+                field: 629,
+                clip: 0,
+                triangle: (20, 20, 90, 97),
+            },
+            Ray {
+                field: 630,
+                clip: 0,
+                triangle: (20, -20, -90, 97),
+            },
+            Ray {
+                field: 631,
+                clip: 0,
+                triangle: (-20, -20, -90, -97),
+            },
+            Ray {
+                field: 632,
+                clip: 113,
+                triangle: (-20, 20, 90, -97),
+            },
         ];
-        let point = |x: i32, y: i32| (81 + x.div_euclid(8), 131 - y.div_euclid(4));
-        for (i, (x, y, h, w)) in data.into_iter().enumerate() {
-            if t < [
-                574, 575, 576, 578, 593, 593, 595, 596, 611, 612, 613, 614, 629, 630, 631, 632,
-            ][i]
-            {
+        for Ray {
+            field,
+            clip,
+            triangle: (x, y, h, w),
+        } in rays
+        {
+            if t < field {
                 break;
             }
-            // The scan beam crosses three PLOT calls mid-triangle.
-            let lines = match (t, i) {
-                (593, 5) => 180..256,
-                (614, 11) => 97..256,
-                (632, 15) => 113..256,
-                _ => 0..256,
-            };
+            let lines = (if t == field { clip } else { 0 })..256;
             self.clipped_triangle(
-                point(x, y),
-                point(h.abs() * w.signum(), h),
-                point(w, h),
+                Self::project(x, y),
+                Self::project(h.abs() * w.signum(), h),
+                Self::project(w, h),
                 3,
                 lines,
             );
@@ -196,11 +258,13 @@ pub fn draw(p: &mut [u32], t: usize) {
             _ => [160; 7],
         };
         c.text(33, 231, b"Please wait!", 7, [160; 7]);
-        for y in 0..7 {
-            for x in 0..160 {
-                if (x < limit[y]) == (t >= 506) {
-                    c.ink[(231 + y) * 160 + x] = 0;
-                }
+        for (y, split) in limit.into_iter().enumerate() {
+            let start = (231 + y) * 160;
+            let (prefix, suffix) = c.ink[start..start + 160].split_at_mut(split);
+            if t >= 506 {
+                prefix.fill(0);
+            } else {
+                suffix.fill(0);
             }
         }
     } else if t == 515 {
@@ -239,6 +303,10 @@ pub fn draw(p: &mut [u32], t: usize) {
             );
         }
     }
+    expand_palette(c, p, t);
+}
+
+fn expand_palette(c: Canvas, p: &mut [u32], t: usize) {
     for (i, ink) in c.ink.into_iter().enumerate() {
         // The blue palette entry takes effect during the scan of field 522.
         if t == 522

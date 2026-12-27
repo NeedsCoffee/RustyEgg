@@ -52,7 +52,7 @@ impl Session {
         Self {
             game,
             display: display::Display::default(),
-            pixels: vec![display::color(0); 640 * 512],
+            pixels: vec![display::color(0); display::WIDTH * display::HEIGHT],
             intro: intro::Intro::new(),
             loader: true,
             name: String::new(),
@@ -61,6 +61,63 @@ impl Session {
             commands: vec![],
         }
     }
+    fn deliver_saves<C>(
+        &mut self,
+        context: &mut C,
+        keys: impl FnOnce(&mut C, [u8; 5]),
+        scores: impl FnOnce(&mut C, &rustyegg::game::HighScores),
+    ) {
+        if let Some(keys_to_save) = self.game.take_completed_keys() {
+            keys(context, keys_to_save);
+        }
+        if let Some(table) = self.game.take_completed_scores() {
+            scores(context, table);
+        }
+    }
+
+    fn step_due(
+        game: &mut Game,
+        commands: &mut Vec<audio::Command>,
+        simulation_ms: &mut u64,
+        next: &mut u64,
+    ) {
+        let ticks = game.ticks();
+        let started_playing = ticks != 0;
+        if ticks == 1 && *simulation_ms == 0 {
+            commands.push(audio::Command::Begin);
+        }
+        game.step();
+        let delay = u64::from(game.step_ms());
+
+        for event in game.drain_sounds() {
+            commands.push(audio::Command::Sound(
+                *simulation_ms + u64::from(event.offset_ms),
+                event.note,
+            ));
+        }
+        if started_playing {
+            *simulation_ms += delay;
+        }
+        *next += delay;
+    }
+
+    fn edit_name(game: &mut Game, name: &mut String, k: Key, code: u8) {
+        use Key::*;
+        let c = game.key_character(code);
+        match k {
+            Enter => {
+                game.submit_name(std::mem::take(name));
+            }
+            Backspace => {
+                name.pop();
+            }
+            _ if (32..127).contains(&c) && name.len() < rustyegg::game::NAME_BYTES => {
+                name.push(c.to_ascii_uppercase() as char)
+            }
+            _ => {}
+        }
+    }
+
     fn poll(
         &mut self,
         now: u64,
@@ -81,59 +138,35 @@ impl Session {
         } = self;
         if *loader {
             let skip = pressed(Escape);
-            let changed = intro.pending(if skip { usize::MAX } else { now as usize / 20 });
-            let field = now as usize / 20;
-            if skip {
+            let field = if skip {
                 commands.push(audio::Command::SkipIntro);
-                intro.skip(pixels);
-            } else if intro.display(field, pixels) && down(Space) {
+                usize::from(intro::LAST_FIELD)
+            } else {
+                now as usize / (1000 / intro::FIELD_HZ as usize)
+            };
+            let progress = intro.advance(field, pixels);
+            if !skip && progress.complete && down(Space) {
                 *loader = false;
             }
             *next = now;
-            changed
+            progress.changed
         } else {
-            game.keys.clear();
+            let editing = game.entering_name();
+            game.clear_keys();
             for &(k, code) in keymap::KEYS {
                 if down(k) {
-                    game.keys.push(code);
+                    game.press_key(code);
                 }
-                if game.entering_name() && pressed(k) {
-                    let c = game.key_character(code);
-                    match k {
-                        Enter => {
-                            game.name = Some(std::mem::take(name));
-                        }
-                        Backspace => {
-                            name.pop();
-                        }
-                        _ if (32..127).contains(&c) && name.len() < 8 => {
-                            name.push(c.to_ascii_uppercase() as char)
-                        }
-                        _ => {}
-                    }
+                if editing && pressed(k) {
+                    Self::edit_name(game, name, k, code);
                 }
             }
-            if game.entering_name() && game.name.is_none() {
+            if game.awaiting_name() {
                 game.echo_name(name);
             }
 
             while *next <= now {
-                let started_playing = game.ticks != 0;
-                if game.ticks == 1 && *simulation_ms == 0 {
-                    commands.push(audio::Command::Begin);
-                }
-                game.step();
-
-                for event in game.sounds.drain(..) {
-                    commands.push(audio::Command::Sound(
-                        *simulation_ms + u64::from(event.offset_ms),
-                        event.note,
-                    ));
-                }
-                if started_playing {
-                    *simulation_ms += u64::from(game.step_ms);
-                }
-                *next += u64::from(game.step_ms);
+                Self::step_due(game, commands, simulation_ms, next);
             }
             display.update(game.screen(), pixels)
         }
@@ -199,7 +232,8 @@ fn open_window() -> Result<Window, String> {
         scale_mode: minifb::ScaleMode::AspectRatioStretch,
         ..WindowOptions::default()
     };
-    let mut window = Window::new("RustyEgg", 640, 512, options).map_err(|e| e.to_string())?;
+    let mut window = Window::new("RustyEgg", display::WIDTH, display::HEIGHT, options)
+        .map_err(|e| e.to_string())?;
     #[cfg(windows)]
     placement::center(&mut window);
     // minifb's limiter sleeps after processing keys, making the next scan stale.
@@ -251,63 +285,65 @@ fn run_session(window: &mut Window) -> Result<(), String> {
                 sender.send(command).map_err(|e| e.to_string())?;
             }
         }
-        let game = &mut session.game;
-        if let Some(keys) = game.take_completed_keys() {
-            match keymap::save(&key_path, keys) {
+        session.deliver_saves(
+            window,
+            |window, keys| match keymap::save(&key_path, keys) {
                 Ok(()) => window.set_title("RustyEgg"),
                 Err(error) => {
                     window.set_title(&format!("RustyEgg - Could not save keys ({error})"))
                 }
-            }
-        }
-        if let Some(table) = game.take_completed_scores() {
-            match scores::save(&score_path, table) {
+            },
+            |window, table| match scores::save(&score_path, table) {
                 Ok(()) => window.set_title("RustyEgg"),
                 Err(error) => {
                     window.set_title(&format!("RustyEgg - Could not save scores ({error})"))
                 }
-            }
-        }
+            },
+        );
         wait_for_poll(&mut next_poll);
         #[cfg(linux_console)]
         window
             .present(&session.pixels, changed)
             .map_err(|e| e.to_string())?;
         #[cfg(not(linux_console))]
-        {
-            let size = window.get_size();
-            // Win32 retains the last buffer. Re-select the source on resize
-            // even if the game itself has not changed.
-            if cfg!(windows) && !changed && presented == Some(size) {
-                window.update();
-                continue;
-            }
-            #[cfg(windows)]
-            if presented == Some(size)
-                && let Some(frame) = session.display.compact_frame(size)
-                && repaint::bands(
-                    window.get_window_handle(),
-                    frame,
-                    size.0,
-                    session.display.dirty_bands(),
-                )
-            {
-                window.update();
-                continue;
-            }
-            presented = Some(size);
-            #[cfg(windows)]
-            if let Some(frame) = session.display.compact_frame(size) {
-                window
-                    .update_with_buffer(frame, 320, 256)
-                    .map_err(|e| e.to_string())?;
-                continue;
-            }
-            window
-                .update_with_buffer(&session.pixels, 640, 512)
-                .map_err(|e| e.to_string())?;
-        }
+        present_window(window, &session, changed, &mut presented)?;
     }
+    Ok(())
+}
+
+#[cfg(not(any(native_windows, linux_console, target_arch = "wasm32")))]
+fn present_window(
+    window: &mut Window,
+    session: &Session,
+    changed: bool,
+    presented: &mut Option<(usize, usize)>,
+) -> Result<(), String> {
+    let size = window.get_size();
+    // Win32 retains the last buffer. Re-select the source on resize
+    // even if the game itself has not changed.
+    if cfg!(windows) && !changed && *presented == Some(size) {
+        window.update();
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if *presented == Some(size)
+        && let Some(frame) = session.display.repaint(size)
+        && repaint::bands(window.get_window_handle(), frame)
+    {
+        window.update();
+        return Ok(());
+    }
+    *presented = Some(size);
+    #[cfg(windows)]
+    if let Some(frame) = session.display.compact_frame(size) {
+        window
+            .update_with_buffer(frame, display::COMPACT_WIDTH, display::COMPACT_HEIGHT)
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    window
+        .update_with_buffer(&session.pixels, display::WIDTH, display::HEIGHT)
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
