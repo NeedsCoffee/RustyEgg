@@ -2,9 +2,16 @@ use super::Game;
 use super::PixelPosition;
 use super::Sprite;
 use super::drawing::next_row;
+#[cfg(test)]
+use super::trace_sites as sites;
 
 // XOR draws and erases a sprite with the same operation.
-pub(super) fn xor_sprite(g: &mut Game, position: PixelPosition, image: &Sprite) {
+pub(super) fn xor_sprite(
+    g: &mut Game,
+    position: PixelPosition,
+    image: &Sprite,
+    colour: crate::game::state::SpriteColour,
+) {
     let mut base = position.offset;
     g.cycles += image.read_surcharge;
     let mut rows = image.rows.chunks_exact(image.stride);
@@ -18,13 +25,16 @@ pub(super) fn xor_sprite(g: &mut Game, position: PixelPosition, image: &Sprite) 
                 let pixel = first + byte * 8 + bit;
                 let set = bits & (128 >> bit) != 0;
                 if set {
-                    let dst = base + crate::game::mode2::column_offset(pixel);
-                    let mask = g.state.colour.mask(pixel);
-                    // A falling player can cross the end of video RAM before death.
-                    // Off-screen pixels still cost cycles.
-                    if let Some(pixel) = g.state.screen.get_mut(dst) {
-                        *pixel ^= mask;
-                        snapshot!(g, a = *pixel);
+                    // Clipping suppresses the write but never the cycle charge.
+                    let (dst, _written) = crate::game::mode2::xor_pixel(
+                        &mut g.state.screen,
+                        base,
+                        pixel,
+                        colour.mask(pixel),
+                    );
+                    #[cfg(test)]
+                    if let Some(value) = _written {
+                        g.a = value;
                     }
                     g.cycles += super::timing::sprite_pixel(base, dst);
                 }
@@ -45,7 +55,7 @@ pub(super) fn xor_sprite(g: &mut Game, position: PixelPosition, image: &Sprite) 
             {
                 let last = first + image.stride * 8 - 1;
                 let half = (last % 2) as u8;
-                let mask = g.state.colour.mask(last);
+                let mask = colour.mask(last);
                 g.x = g.nz(0);
                 g.y = (last / 2 * 8) as u8;
                 g.state.source = (image.address + image.rows.len() as u16).to_le_bytes();
@@ -61,6 +71,6 @@ pub(super) fn xor_sprite(g: &mut Game, position: PixelPosition, image: &Sprite) 
             return;
         }
         g.cycles += 9;
-        base = traced!(6503, next_row(g, base));
+        base = traced!(sites::XOR_SPRITE_TO_NEXT_ROW, next_row(g, base));
     }
 }

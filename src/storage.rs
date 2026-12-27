@@ -44,10 +44,18 @@ fn per_user_storage() {
     );
 }
 
+pub fn read_optional(path: &std::path::Path) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
+    }
+}
+
 // Replace the old file only after the entire new file has been written.
 pub fn save(path: &std::path::Path, text: String) -> io::Result<()> {
     use std::fs;
-    fs::create_dir_all(path.parent().unwrap())?;
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temp, text)?;
     fs::rename(temp, path)

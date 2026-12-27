@@ -10,8 +10,12 @@ unsafe extern "C" {
     fn save(slot: usize, data: *const u8, len: usize);
 }
 
+const KEY_SLOT: usize = 0;
+const SCORE_SLOT: usize = 1;
+const SAVE_CAPACITY: usize = 512;
+
 fn read(slot: usize) -> String {
-    let mut bytes = [0; 512];
+    let mut bytes = [0; SAVE_CAPACITY];
     let len = unsafe { load(slot, bytes.as_mut_ptr(), bytes.len()) };
     String::from_utf8_lossy(&bytes[..len]).into_owned()
 }
@@ -23,11 +27,11 @@ fn write(slot: usize, encoded: std::io::Result<String>) {
 }
 
 const KEYS: usize = keymap::KEYS.len();
-const FRAMES: usize = 480; // 10 ms at 48 kHz
+const DEVICE_HZ: u32 = 48_000;
+const FRAMES: usize = DEVICE_HZ as usize * rustyegg::game::Note::SERVICE_MS as usize / 1000;
 struct Browser {
     session: Session,
-    down: [bool; KEYS],
-    pressed: [bool; KEYS],
+    keys: keymap::KeyState<KEYS>,
     mixer: Mixer,
     samples: [f32; FRAMES],
     dirty: bool,
@@ -39,17 +43,16 @@ thread_local! {
 impl Browser {
     fn new() -> Self {
         let mut game = Game::desktop();
-        if let Some(keys) = keymap::parse(&read(0)) {
+        if let Some(keys) = keymap::parse(&read(KEY_SLOT)) {
             game.restore_keys_on_boot(keys);
         }
-        if let Some(table) = scores::parse(&read(1)) {
+        if let Some(table) = scores::parse(&read(SCORE_SLOT)) {
             game.restore_scores_on_boot(table);
         }
         Self {
             session: Session::new(game),
-            down: [false; KEYS],
-            pressed: [false; KEYS],
-            mixer: Mixer::new(48000),
+            keys: keymap::KeyState::new(),
+            mixer: Mixer::new(DEVICE_HZ),
             samples: [0.; FRAMES],
             dirty: true,
         }
@@ -57,55 +60,55 @@ impl Browser {
 }
 
 #[unsafe(no_mangle)]
-pub fn init() {
+pub extern "C" fn init() {
     for (key, _, name) in keymap::named_keys() {
         unsafe { register_key(key as usize, name.as_ptr(), name.len()) }
     }
 }
 
 #[unsafe(no_mangle)]
-pub fn key(index: usize, held: bool) {
+pub extern "C" fn key(index: usize, held: bool) {
     APP.with_borrow_mut(|app| {
-        app.pressed[index] |= held && !app.down[index];
-        app.down[index] = held;
+        app.keys.feed(index, held);
     });
 }
 
 #[unsafe(no_mangle)]
-pub fn clear_keys() {
+pub extern "C" fn clear_keys() {
     APP.with_borrow_mut(|app| {
-        app.down.fill(false);
-        app.pressed.fill(false);
+        app.keys.reset();
     });
 }
 
 #[unsafe(no_mangle)]
-pub fn poll(ms: u32) {
+pub extern "C" fn poll(ms: u32) {
     APP.with_borrow_mut(|app| {
         app.dirty |= app.session.poll(
             ms.into(),
-            |k| app.down[k as usize],
-            |k| app.pressed[k as usize],
+            |k| app.keys.held[k as usize],
+            |k| app.keys.pressed[k as usize],
         );
-        app.pressed.fill(false);
+        app.keys.clear_edges();
         for command in app.session.commands.drain(..) {
             app.mixer.command(command, FRAMES);
         }
-        let game = &mut app.session.game;
-        if let Some(keys) = game.take_completed_keys() {
-            write(0, keymap::encode(keys));
-        }
-        if let Some(table) = game.take_completed_scores() {
-            write(1, scores::encode(table));
-        }
+        app.session.deliver_saves(
+            &mut (),
+            |_, keys| write(KEY_SLOT, keymap::encode(keys)),
+            |_, table| write(SCORE_SLOT, scores::encode(table)),
+        );
     });
 }
 
 // Resolve touch controls against the current mapping, including custom keys.
 #[unsafe(no_mangle)]
-pub fn action(index: usize) -> usize {
+pub extern "C" fn action(index: usize) -> usize {
     APP.with_borrow(|app| {
-        let code = app.session.game.binding(index);
+        let code = app
+            .session
+            .game
+            .checked_binding(index)
+            .expect("invalid touch action");
         keymap::KEYS
             .iter()
             .find(|(_, value)| *value == code)
@@ -114,7 +117,7 @@ pub fn action(index: usize) -> usize {
 }
 
 #[unsafe(no_mangle)]
-pub fn pixels() -> *const u32 {
+pub extern "C" fn pixels() -> *const u32 {
     APP.with_borrow_mut(|app| {
         app.dirty = false;
         app.session.pixels.as_ptr()
@@ -122,12 +125,12 @@ pub fn pixels() -> *const u32 {
 }
 
 #[unsafe(no_mangle)]
-pub fn frame_changed() -> bool {
+pub extern "C" fn frame_changed() -> bool {
     APP.with_borrow(|app| app.dirty)
 }
 
 #[unsafe(no_mangle)]
-pub fn samples() -> *const f32 {
+pub extern "C" fn samples() -> *const f32 {
     APP.with_borrow_mut(|app| {
         for sample in &mut app.samples {
             *sample = app.mixer.sample();

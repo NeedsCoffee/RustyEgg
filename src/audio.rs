@@ -14,36 +14,52 @@ enum Stage {
     Release,
 }
 
+const RECORDS: &[u8; 42] = include_bytes!("../assets/envelopes.bin");
+const ENVELOPES: [Envelope; 3] = {
+    let records = RECORDS.as_chunks::<14>().0;
+    [
+        Envelope::decode(&records[0]),
+        Envelope::decode(&records[1]),
+        Envelope::decode(&records[2]),
+    ]
+};
+
+#[derive(Clone, Copy, PartialEq)]
+enum EnvelopeId {
+    Movement,
+    Death,
+    Pickup,
+}
+
+impl EnvelopeId {
+    fn from_number(number: u8) -> Self {
+        match number {
+            1 => Self::Movement,
+            2 => Self::Death,
+            3 => Self::Pickup,
+            _ => panic!("unknown sound envelope"),
+        }
+    }
+}
+
 struct Envelope {
     deltas: [i8; 4],
-    targets: [i32; 2],
+    peak: i32,
+    hold: i32,
 }
 
 impl Envelope {
     // BBC ENVELOPE records end with four signed increments and two biased targets.
-    fn load(number: usize) -> Self {
-        let records = include_bytes!("../assets/envelopes.bin")
-            .as_chunks::<14>()
-            .0;
-        let [
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            attack,
-            decay,
-            sustain,
-            release,
-            peak,
-            hold,
-        ] = records[number - 1];
+    const fn decode(record: &[u8; 14]) -> Self {
         Self {
-            deltas: [attack, decay, sustain, release].map(|v| v as i8),
-            targets: [peak, hold].map(|v| i32::from(v) + 1),
+            deltas: [
+                record[8].cast_signed(),
+                record[9].cast_signed(),
+                record[10].cast_signed(),
+                record[11].cast_signed(),
+            ],
+            peak: record[12] as i32 + 1,
+            hold: record[13] as i32 + 1,
         }
     }
 
@@ -51,8 +67,8 @@ impl Envelope {
         let delta = i32::from(self.deltas[*stage as usize]);
         *volume = (*volume + delta).clamp(0, 127);
         let (target, next) = match stage {
-            Stage::Attack => (self.targets[0], Stage::Decay),
-            Stage::Decay => (self.targets[1], Stage::Sustain),
+            Stage::Attack => (self.peak, Stage::Decay),
+            Stage::Decay => (self.hold, Stage::Sustain),
             Stage::Sustain | Stage::Release => return,
         };
         if (delta > 0 && *volume >= target) || (delta < 0 && *volume <= target) {
@@ -65,9 +81,9 @@ impl Envelope {
 #[derive(Default)]
 struct Voice {
     queue: VecDeque<Note>,
-    divider: u32,
+    divider: u16,
     remaining: u32,
-    envelope: usize,
+    envelope: Option<EnvelopeId>,
     stage: Stage,
     volume: i32,
 }
@@ -80,21 +96,30 @@ impl Voice {
         }
         self.queue.push_back(note);
     }
+    fn service_latency(&self, noise: bool, attack: bool, recent_pitch: bool) -> u64 {
+        match (noise, attack) {
+            (true, true) => 250,
+            (true, false) => 160,
+            (false, true) if self.envelope == Some(EnvelopeId::Death) => 175,
+            (false, true) if recent_pitch => 230,
+            (false, true) => 205,
+            (false, false) => 46,
+        }
+    }
+
     fn service(&mut self, noise: bool) {
         if self.remaining == 0 {
             if let Some(note) = self.queue.pop_front() {
-                self.remaining = 5 * u32::from(note.duration) - u32::from(note.flushes_queue());
+                self.remaining = u32::from(note.services());
 
                 self.stage = Stage::Attack;
-                self.envelope = usize::from(note.envelope);
+                self.envelope = Some(EnvelopeId::from_number(note.envelope));
                 self.volume = 1;
 
                 self.divider = if noise {
-                    u32::from(note.pitch & 7)
+                    u16::from(note.pitch & 7)
                 } else {
-                    let bytes = include_bytes!("../assets/divisors.bin");
-                    let offset = note.pitch as usize * 2;
-                    u16::from_le_bytes([bytes[offset], bytes[offset + 1]]) as u32
+                    crate::chip::pitch_divider(note.pitch)
                 };
             } else if self.volume == 0 {
                 return;
@@ -103,7 +128,8 @@ impl Voice {
         if self.remaining == 0 {
             self.stage = Stage::Release;
         }
-        Envelope::load(self.envelope).advance(&mut self.stage, &mut self.volume);
+        ENVELOPES[self.envelope.expect("active voice") as usize]
+            .advance(&mut self.stage, &mut self.volume);
         self.remaining = self.remaining.saturating_sub(1);
     }
 }
@@ -119,11 +145,12 @@ struct Synth {
     last_pitch_change: Option<u64>,
 }
 impl Synth {
+    const INITIAL_PHASE: u64 = 1_600;
     fn new() -> Self {
         Self {
             chip: Chip::gameplay_start(),
             voices: Default::default(),
-            clock: 1600,
+            clock: Self::INITIAL_PHASE,
             pending: VecDeque::new(),
             #[cfg(test)]
             emitted: vec![],
@@ -140,44 +167,34 @@ impl Synth {
         for (i, voice) in self.voices.iter_mut().enumerate() {
             let attack = voice.remaining == 0 && !voice.queue.is_empty();
             voice.service(i == 3);
-            if voice.envelope == 0 {
+            if voice.envelope.is_none() {
                 continue;
             }
-            offset += match (i, attack) {
-                (3, true) => 250,
-                (3, false) => 160,
-                (_, true) if voice.envelope == 2 => 175,
-                (_, true)
-                    if self
-                        .last_pitch_change
-                        .is_some_and(|t| self.clock - t < 50000) =>
-                {
-                    230
-                }
-                (_, true) => 205,
-                (_, false) => 46,
-            };
-            let divider = voice.divider as u16;
-            if self.chip.periods[i] != divider {
+            let recent_pitch = self
+                .last_pitch_change
+                .is_some_and(|t| self.clock - t < 50_000);
+            offset += voice.service_latency(i == 3, attack, recent_pitch);
+            let divider = voice.divider;
+            if self.chip.period(i) != divider {
                 if i == 0 {
                     self.last_pitch_change = Some(self.clock);
                 }
-                self.pending.push_back((
-                    self.clock + offset,
-                    0x80 | (i as u8 * 32) | (divider as u8 & 15),
-                ));
+                self.pending
+                    .push_back((self.clock + offset, Chip::latch_pitch(i, divider)));
                 if i != 3 {
-                    self.pending
-                        .push_back((self.clock + offset + 25, (divider >> 4) as u8));
+                    self.pending.push_back((
+                        self.clock + offset + u64::from(Chip::CONTINUATION_DELAY),
+                        Chip::continue_pitch(divider),
+                    ));
                     offset += 84;
                 } else {
                     offset += 72;
                 }
             }
             let level = 15 - (voice.volume / 8) as u8;
-            if self.chip.attenuation[i] != level {
+            if self.chip.attenuation(i) != level {
                 self.pending
-                    .push_back((self.clock + offset, 0x90 | (i as u8 * 32) | level));
+                    .push_back((self.clock + offset, Chip::set_level(i, level)));
                 offset += 30;
             }
         }
@@ -201,9 +218,11 @@ pub enum Command {
 
 // The service routine samples its queues once per centisecond. Input times
 // use the game clock. Device callback boundaries do not choose the IRQ.
-const SERVICE: u64 = 5000;
+pub const SERVICE: u64 = crate::chip::CLOCK_HZ as u64 * Note::SERVICE_MS as u64 / 1000;
+const LOADER_SAMPLES: u64 = crate::intro::LAST_FIELD as u64 * crate::loader_audio::SAMPLE_HZ as u64
+    / crate::intro::FIELD_HZ as u64;
 fn service_time(ms: u64) -> u64 {
-    (ms / 10 + 1) * SERVICE
+    (ms / u64::from(Note::SERVICE_MS) + 1) * SERVICE
 }
 
 struct Output {
@@ -243,8 +262,8 @@ impl Output {
     }
     fn sample(&mut self) -> f32 {
         let mut sum = 0.;
-        let count = (500000 - self.phase).div_ceil(self.rate);
-        self.phase = self.phase + count * self.rate - 500000;
+        let count = (crate::chip::CLOCK_HZ - self.phase).div_ceil(self.rate);
+        self.phase = self.phase + count * self.rate - crate::chip::CLOCK_HZ;
         let end = self.synth.clock + u64::from(count);
         while self.synth.clock < end {
             if self.synth.clock >= self.next_event {
@@ -265,7 +284,7 @@ pub struct Mixer {
     running: bool,
     preroll: usize,
     loader: crate::loader_audio::LoaderAudio,
-    position: u64,
+    position: Option<u64>,
 }
 
 impl Mixer {
@@ -275,24 +294,28 @@ impl Mixer {
             running: false,
             preroll: 0,
             loader: crate::loader_audio::LoaderAudio::new(),
-            position: 0,
+            position: Some(0),
         }
     }
     pub fn command(&mut self, command: Command, frames: usize) {
         match command {
-            Command::SkipIntro => self.position = u64::MAX,
+            Command::SkipIntro => self.position = None,
             Command::Begin => {
                 self.running = true;
-                self.preroll = frames + self.output.rate as usize / 100;
+                self.preroll =
+                    frames + self.output.rate as usize / (1000 / usize::from(Note::SERVICE_MS));
             }
             Command::Sound(ms, note) => self.output.schedule(ms, note),
         }
     }
     pub fn sample(&mut self) -> f32 {
-        let index = (self.position / self.output.rate as u64) as usize;
-        if self.position != u64::MAX && index < 1192 * 480 {
-            self.position += 24000;
-            return self.loader.sample_at(index) as f32 / 128.0;
+        if let Some(position) = self.position {
+            let index = position / u64::from(self.output.rate);
+            if index < LOADER_SAMPLES {
+                self.position = Some(position + u64::from(crate::loader_audio::SAMPLE_HZ));
+                return f32::from(self.loader.sample_at(index as usize)) / 128.0;
+            }
+            self.position = None;
         }
         if !self.running || self.preroll != 0 {
             self.preroll = self.preroll.saturating_sub(1);
@@ -332,7 +355,7 @@ pub fn start() -> Result<Playback, String> {
     let rate = config.sample_rate.0;
     let channels = config.channels as usize;
     let (tx, rx) = mpsc::channel::<Command>();
-    if rate > 500000 {
+    if rate > crate::chip::CLOCK_HZ {
         return Err("Output rate exceeds the internal clock".into());
     }
     let mut mixer = Mixer::new(rate);

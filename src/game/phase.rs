@@ -175,14 +175,54 @@ impl DemoScreen {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SpawnDestination {
+    Play,
+    Demo,
+}
+
+impl SpawnDestination {
+    pub(super) fn resume(self) -> Phase {
+        match self {
+            Self::Play => Phase::ClearEscape,
+            Self::Demo => Phase::EndDemo,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum MenuWait {
+    Scores,
+    Keys,
+    ScoreDemo,
+    KeyDemo,
+}
+
+impl From<MenuWait> for Phase {
+    fn from(wait: MenuWait) -> Self {
+        match wait {
+            MenuWait::Scores => Self::ScoreWait,
+            MenuWait::Keys => Self::KeyWait,
+            MenuWait::ScoreDemo => Self::ScoreDemoWait,
+            MenuWait::KeyDemo => Self::KeyDemoWait,
+        }
+    }
+}
+
 // Only operations with multiple possible destinations need runtime state.
 // Each can be pending at most once, even when a demo pauses for sound or input.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Pending {
+    #[cfg(test)]
     pub(super) host: Option<Phase>,
+    #[cfg(not(test))]
+    pub(super) host: Option<(super::Request, Phase)>,
+    #[cfg(test)]
     pub(super) menu: Option<Phase>,
+    #[cfg(not(test))]
+    pub(super) menu: Option<MenuWait>,
     pub(super) demo: DemoScreen,
-    pub(super) spawn: Option<Phase>,
+    pub(super) spawn: Option<SpawnDestination>,
     pub(super) prompt_index: usize,
     pub(super) control_index: usize,
     pub(super) paused: bool,
@@ -203,7 +243,15 @@ impl Pending {
                 };
                 return;
             }
-            ClearEscape | EndDemo => &mut self.spawn,
+            ClearEscape | EndDemo => {
+                assert!(self.spawn.is_none());
+                self.spawn = Some(if next == ClearEscape {
+                    SpawnDestination::Play
+                } else {
+                    SpawnDestination::Demo
+                });
+                return;
+            }
             SaveUp | SaveDown | SaveLeft | SaveRight | SaveJump => {
                 self.prompt_index = match next {
                     SaveUp => 0,

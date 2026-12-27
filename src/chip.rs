@@ -1,7 +1,8 @@
 // Counter units are half a divider step, one per 500 kHz sample.
+pub const CLOCK_HZ: u32 = 500_000;
 pub struct Chip {
-    pub periods: [u16; 4],
-    pub attenuation: [u8; 4],
+    periods: [u16; 4],
+    attenuation: [u8; 4],
     counters: [u16; 4],
     elapsed: u16,
     until_edge: u16,
@@ -12,7 +13,31 @@ pub struct Chip {
     previous: f64,
     filtered: f64,
 }
+pub fn pitch_divider(pitch: u8) -> u16 {
+    const TABLE: &[u8; 512] = include_bytes!("../assets/divisors.bin");
+    u16::from_le_bytes(TABLE.as_chunks::<2>().0[usize::from(pitch)])
+}
+
 impl Chip {
+    pub const CONTINUATION_DELAY: u32 = 25;
+
+    pub fn period(&self, voice: usize) -> u16 {
+        self.periods[voice]
+    }
+    pub fn attenuation(&self, voice: usize) -> u8 {
+        self.attenuation[voice]
+    }
+
+    pub fn latch_pitch(voice: usize, divider: u16) -> u8 {
+        0x80 | (voice as u8 * 32) | (divider as u8 & 15)
+    }
+    pub fn continue_pitch(divider: u16) -> u8 {
+        (divider >> 4) as u8
+    }
+    pub fn set_level(voice: usize, level: u8) -> u8 {
+        0x90 | (voice as u8 * 32) | level
+    }
+
     pub fn new() -> Self {
         let mut levels = [0.; 16];
         let mut gain = 0.25f64;
@@ -135,16 +160,14 @@ impl Chip {
     // Captured register values and free-running timer phases at the first &29DD.
     pub fn gameplay_start() -> Self {
         let mut chip = Self::new();
-        let state = include_bytes!("../assets/chip-state.bin")
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| u16::from_le_bytes(*b))
-            .collect::<Vec<_>>();
-        chip.periods.copy_from_slice(&state[..4]);
-        chip.counters.copy_from_slice(&state[4..8]);
-        chip.high = std::array::from_fn(|i| state[8 + i] != 0);
-        chip.feedback = state[12];
+        const STATE: &[u8; 26] = include_bytes!("../assets/chip-state.bin");
+        let words = STATE.as_chunks::<2>().0;
+        let [p0, p1, p2, p3, c0, c1, c2, c3, h0, h1, h2, h3, feedback] =
+            std::array::from_fn(|i| u16::from_le_bytes(words[i]));
+        chip.periods = [p0, p1, p2, p3];
+        chip.counters = [c0, c1, c2, c3];
+        chip.high = [h0, h1, h2, h3].map(|v| v != 0);
+        chip.feedback = feedback;
         chip
     }
 }

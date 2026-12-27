@@ -1,3 +1,4 @@
+use super::assets::SpriteId;
 use bytemuck::Zeroable;
 // Direction bits are also used to sample a legal move from the random byte.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
@@ -53,13 +54,18 @@ pub(super) struct Hen {
 pub(super) enum HenPhase {
     #[default]
     Choose = 0,
-    HalfStep = 1,
-    LowerHead = 2,
-    Eat = 4,
-    Peck = 8,
-    RaiseHead = 16,
+    HalfStep,
+    LowerHead,
+    Eat,
+    Peck,
+    RaiseHead,
 }
 impl HenPhase {
+    #[cfg(test)]
+    pub(super) fn byte(self) -> u8 {
+        [0, 1, 2, 4, 8, 16][self as usize]
+    }
+
     pub(super) fn next(self) -> Self {
         match self {
             Self::Choose => Self::HalfStep,
@@ -115,9 +121,19 @@ impl HenPose {
         Self::PeckLeft,
     ];
 
-    pub(super) fn sprite(self) -> u8 {
-        const FIRST_HEN: u8 = 21;
-        FIRST_HEN + self as u8
+    pub(super) fn sprite(self) -> SpriteId {
+        match self {
+            Self::Right => SpriteId::from_code(21),
+            Self::StepRight => SpriteId::from_code(22),
+            Self::Left => SpriteId::from_code(23),
+            Self::StepLeft => SpriteId::from_code(24),
+            Self::Climb => SpriteId::from_code(25),
+            Self::ClimbStep => SpriteId::from_code(26),
+            Self::HeadDownRight => SpriteId::from_code(27),
+            Self::PeckRight => SpriteId::from_code(28),
+            Self::HeadDownLeft => SpriteId::from_code(29),
+            Self::PeckLeft => SpriteId::from_code(30),
+        }
     }
 
     pub(super) fn extends_left(self) -> bool {

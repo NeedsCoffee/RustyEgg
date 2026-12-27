@@ -1,105 +1,78 @@
+use super::super::assets::SpriteId;
+use super::super::input::Control;
 use super::Caption;
 use super::Game;
 use super::pixel_position;
 use super::select_sprite;
 use super::sprite::xor_sprite;
+#[cfg(test)]
+use super::trace_sites as sites;
 
 // Keyboard labels are length-prefixed strings, except printable characters
 // (quoted) and function keys (f0 through f9).
 pub(super) fn key_label(g: &mut Game, code: u8) {
-    if code < 2 {
-        let shift = code == 0;
+    use super::super::input::{KeyLabel, Modifier};
+    let key = g.key_character(code);
+    let label = KeyLabel::decode(code, key);
+    if let KeyLabel::Modifier(modifier) = label {
+        let shift = modifier == Modifier::Shift;
         g.cycles += if shift { 21 } else { 22 };
-        draw_caption(
+        at_site!(
             g,
-            #[cfg(test)]
-            2734,
-            if shift {
-                Caption::Shift
-            } else {
-                Caption::Control
-            },
+            sites::KEY_LABEL_SITE_DRAW_CAPTION,
+            draw_caption(
+                g,
+                if shift {
+                    Caption::Shift
+                } else {
+                    Caption::Control
+                }
+            )
         );
     } else {
         snapshot!(g, y = code);
-        let key = g.key_character(code);
         g.cycles += 17;
-        if (33..127).contains(&key) {
+        if let KeyLabel::Printable = label {
             #[cfg(test)]
             {
                 g.push(key);
                 g.a = 39;
             }
-            g.emit(
-                #[cfg(test)]
-                2563,
-                39,
-            );
+            at_site!(g, sites::KEY_LABEL_SITE_EMIT, g.emit(39));
             #[cfg(test)]
             {
                 g.pop();
                 g.a = key;
             }
-            g.emit(
-                #[cfg(test)]
-                2567,
-                key,
-            );
-            g.emit(
-                #[cfg(test)]
-                2572,
-                39,
-            );
+            at_site!(g, sites::KEY_LABEL_SITE_EMIT_2, g.emit(key));
+            at_site!(g, sites::KEY_LABEL_SITE_EMIT_3, g.emit(39));
             snapshot!(g, c = false);
             g.cycles += 36;
         } else {
             g.cycles += if key < 33 { 2 } else { 6 };
-            let labels = [
-                (0, Caption::Tab),
-                (1, Caption::CapsLock),
-                (2, Caption::ShiftLock),
-                (27, Caption::Escape),
-                (32, Caption::Space),
-                (127, Caption::Delete),
-                (13, Caption::Return),
-                (139, Caption::Copy),
-                (140, Caption::LeftArrow),
-                (141, Caption::RightArrow),
-                (142, Caption::DownArrow),
-                (143, Caption::UpArrow),
-            ];
-            if let Some(i) = labels.iter().position(|&(code, _)| code == key) {
+            if let KeyLabel::Special(i, caption) = label {
                 g.cycles += 17 + 5 * i as u64;
-                draw_caption(
+                at_site!(
                     g,
-                    #[cfg(test)]
-                    2734,
-                    labels[i].1,
+                    sites::KEY_LABEL_SITE_DRAW_CAPTION_2,
+                    draw_caption(g, caption)
                 );
             } else {
                 g.cycles += 60;
                 snapshot!(g, c = key >= 128);
-                if (128..138).contains(&key) {
+                if let KeyLabel::Function(number) = label {
                     #[cfg(test)]
                     {
                         g.push(key);
                         g.a = b'f';
                     }
-                    g.emit(
-                        #[cfg(test)]
-                        2721,
-                        b'f',
-                    );
+                    at_site!(g, sites::KEY_LABEL_SITE_EMIT_4, g.emit(b'f'));
                     #[cfg(test)]
                     {
                         g.pop();
-                        g.a = key - 80;
+                        g.a = b'0' + number;
                     }
-                    g.emit(
-                        #[cfg(test)]
-                        2728,
-                        key - 80,
-                    );
+                    at_site!(g, sites::KEY_LABEL_SITE_EMIT_5, g.emit(b'0' + number));
                     g.cycles += 36;
                 } else {
                     g.cycles += if key < 128 { 5 } else { 9 };
@@ -120,12 +93,12 @@ fn bound_key(g: &mut Game, code: u8) {
     g.cycles += 10;
     key_label(g, code);
 }
-pub(super) const KEY_PROMPTS: [(usize, Caption); 5] = [
-    (3, Caption::Up),
-    (2, Caption::Down),
-    (1, Caption::Left),
-    (0, Caption::Right),
-    (4, Caption::Jump),
+pub(super) const KEY_PROMPTS: [(Control, Caption); 5] = [
+    (Control::Up, Caption::Up),
+    (Control::Down, Caption::Down),
+    (Control::Left, Caption::Left),
+    (Control::Right, Caption::Right),
+    (Control::Jump, Caption::Jump),
 ];
 
 pub(super) fn show_bindings(g: &mut Game) {
@@ -134,25 +107,19 @@ pub(super) fn show_bindings(g: &mut Game) {
         g.state.source = 0x8000u16.to_le_bytes();
     }
     #[cfg(test)]
-    let mut calls = (2994..).step_by(12);
+    let mut calls = (sites::KEY_PROMPT_BASE..).step_by(12);
     for (slot, label) in KEY_PROMPTS {
         #[cfg(test)]
         let call = calls.next().unwrap();
-        draw_caption(
-            g,
-            #[cfg(test)]
-            call,
-            label,
-        );
-        let code = g.binding(slot);
+        at_site!(g, call, draw_caption(g, label));
+        let code = g.state.bindings.key(slot);
         snapshot!(g, a = !code);
         traced!(call + 5, bound_key(g, code));
     }
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        3054,
-        Caption::Pause,
+        sites::SHOW_BINDINGS_SITE_DRAW_CAPTION,
+        draw_caption(g, Caption::Pause)
     );
     g.cycles += 117;
 }
@@ -174,10 +141,10 @@ pub(super) fn next_row(g: &mut Game, offset: usize) -> usize {
     next
 }
 
-pub(super) fn draw_tile(g: &mut Game, x: u8, y: u8, sprite: u8) {
+pub(super) fn draw_tile(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     #[cfg(test)]
     {
-        g.push(sprite);
+        g.push(sprite.code());
         g.x = (g.x << 3) | ((g.x >> 6) & 3);
         g.y = (g.y << 3) | 7;
     }
@@ -185,18 +152,26 @@ pub(super) fn draw_tile(g: &mut Game, x: u8, y: u8, sprite: u8) {
     // Off-board columns retain the two high bits folded into the pixel offset.
     let left = x.wrapping_mul(size) + x / 64;
     let top = y.wrapping_mul(size) + (size - 1);
-    let position = traced!(6685, pixel_position(g, left, top));
+    let position = traced!(
+        sites::DRAW_TILE_TO_PIXEL_POSITION,
+        pixel_position(g, left, top)
+    );
     #[cfg(test)]
     {
         g.pop();
-        g.a = sprite;
+        g.a = sprite.code();
     }
-    let image = traced!(6689, select_sprite(g, sprite));
-    traced!(6692, xor_sprite(g, position, image));
+    let image = traced!(sites::DRAW_TILE_TO_SELECT_SPRITE, select_sprite(g, sprite));
+    traced!(
+        sites::DRAW_TILE_TO_XOR_SPRITE,
+        xor_sprite(g, position, image, g.state.colour)
+    );
     g.cycles += 59;
 }
 
-pub(super) fn draw_caption(g: &mut Game, #[cfg(test)] call: u16, caption: Caption) {
+pub(super) fn draw_caption(g: &mut Game, caption: Caption) {
+    #[cfg(test)]
+    let call = g.trace_site;
     #[cfg(test)]
     {
         [g.x, g.y] = caption.address().to_le_bytes();
@@ -205,26 +180,26 @@ pub(super) fn draw_caption(g: &mut Game, #[cfg(test)] call: u16, caption: Captio
 }
 fn print_string(g: &mut Game, caption: Caption) {
     let (bytes, extra) = caption.content();
-    let mut commands = [0; 64];
-    let output = &mut commands[..bytes.len()];
-    output.copy_from_slice(bytes);
-    match caption {
-        Caption::Palette => output[1..3].copy_from_slice(&g.state.palette),
-        Caption::NameLine => output[7..9].copy_from_slice(&g.state.name_line),
-        Caption::ScoreLine => output[4..6].copy_from_slice(&g.state.score_line),
-        _ => {}
-    }
+    let coordinate;
+    let (prefix, value, suffix): (&[u8], &[u8], &[u8]) = match &caption {
+        Caption::Palette(entry) => (&bytes[..1], entry, &bytes[3..]),
+        Caption::NameLine(y) => {
+            coordinate = y.to_le_bytes();
+            (&bytes[..7], &coordinate, &bytes[9..])
+        }
+        Caption::ScoreLine(y) => {
+            coordinate = y.to_le_bytes();
+            (&bytes[..4], &coordinate, &[])
+        }
+        _ => (bytes, &[], &[]),
+    };
     #[cfg(test)]
     {
         g.state.screen_ptr = caption.address().to_le_bytes();
         g.state.text_length = bytes.len() as u8;
     }
-    for &byte in output.iter() {
-        g.emit(
-            #[cfg(test)]
-            6709,
-            byte,
-        );
+    for &byte in prefix.iter().chain(value).chain(suffix) {
+        at_site!(g, sites::PRINT_STRING_SITE_EMIT, g.emit(byte));
     }
     g.cycles += 21 + 19 * bytes.len() as u64 + extra;
     #[cfg(test)]
@@ -235,11 +210,9 @@ fn print_string(g: &mut Game, caption: Caption) {
     }
 }
 
-pub(super) fn show_player_number(g: &mut Game, #[cfg(test)] call: u16) {
+pub(super) fn show_player_number(g: &mut Game) {
+    #[cfg(test)]
+    let call = g.trace_site;
     snapshot!(g, a = g.nz(g.state.player + 49), c = false);
-    g.emit(
-        #[cfg(test)]
-        call,
-        g.state.player + 49,
-    );
+    at_site!(g, call, g.emit(g.state.player + 49));
 }

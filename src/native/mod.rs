@@ -4,7 +4,7 @@ mod window;
 
 use crate::{Game, Session, display, keymap, placement, scores, wait_for_poll};
 use std::{process::ExitCode, time::Instant};
-use windows_sys::core::w;
+use window::Title;
 
 pub fn run() -> ExitCode {
     placement::enable_dpi_awareness();
@@ -12,14 +12,14 @@ pub fn run() -> ExitCode {
     let Some(files) = files::Directory::user() else {
         return ExitCode::FAILURE;
     };
-    let mut title = w!("RustyEgg");
+    let mut title = Title::Game;
     if files
         .load("keys.ini", |s| {
             keymap::parse(s).map(|v| game.restore_keys_on_boot(v))
         })
         .is_err()
     {
-        title = w!("RustyEgg - Could not load keys");
+        title = Title::LoadKeys;
     }
     if files
         .load("highscores.ini", |s| {
@@ -27,11 +27,11 @@ pub fn run() -> ExitCode {
         })
         .is_err()
     {
-        title = w!("RustyEgg - Could not load scores");
+        title = Title::LoadScores;
     }
     let mut session = Session::new(game);
     session.display = display::Display::desktop();
-    let Some(mut window) = window::Window::open(session, title) else {
+    let Some(mut window) = window::Window::create(session, title) else {
         return ExitCode::FAILURE;
     };
     let audio = sound::Playback::start();
@@ -49,22 +49,25 @@ pub fn run() -> ExitCode {
                 audio.submit(&mut session.commands);
             }
             session.commands.clear();
-            if let Some(keys) = session.game.take_completed_keys() {
-                window.title(if files.save("keys.ini", keymap::encode(keys)).is_ok() {
-                    w!("RustyEgg")
-                } else {
-                    w!("RustyEgg - Could not save keys")
-                });
-            }
-            if let Some(table) = session.game.take_completed_scores() {
-                window.title(
-                    if files.save("highscores.ini", scores::encode(table)).is_ok() {
-                        w!("RustyEgg")
+            session.deliver_saves(
+                &mut (),
+                |_, keys| {
+                    window.title(if files.save("keys.ini", keymap::encode(keys)).is_ok() {
+                        Title::Game
                     } else {
-                        w!("RustyEgg - Could not save scores")
-                    },
-                );
-            }
+                        Title::SaveKeys
+                    });
+                },
+                |_, table| {
+                    window.title(
+                        if files.save("highscores.ini", scores::encode(table)).is_ok() {
+                            Title::Game
+                        } else {
+                            Title::SaveScores
+                        },
+                    );
+                },
+            );
             changed
         };
         wait_for_poll(&mut next_poll);

@@ -1,9 +1,11 @@
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use rustyegg::game::Game;
 use rustyegg::game::HighScores;
+#[cfg(all(test, not(any(native_windows, target_arch = "wasm32"))))]
+use std::fs;
 use std::io;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
-use std::{fs, path::Path};
+use std::path::Path;
 
 pub fn parse(text: &str) -> Option<HighScores> {
     let mut lines = text.lines();
@@ -11,20 +13,20 @@ pub fn parse(text: &str) -> Option<HighScores> {
         return None;
     }
     let mut scores = HighScores::default();
-    let mut previous = "99999999";
+    let mut previous = None;
     for (index, row) in scores.iter_mut().enumerate() {
         let (rank, entry) = lines.next()?.split_once('=')?;
         let (digits, name) = entry.split_once(',')?;
         if rank.parse::<usize>().ok()? != index + 1
-            || digits.len() != 8
+            || digits.len() != row.score.digits.len()
             || !digits.bytes().all(|c| c.is_ascii_digit())
-            || digits > previous
-            || name.len() > 8
+            || previous.is_some_and(|prior| digits > prior)
+            || name.len() > row.name.len()
             || !name.bytes().all(|c| (32..127).contains(&c))
         {
             return None;
         }
-        previous = digits;
+        previous = Some(digits);
         for (dst, digit) in row.score.digits.iter_mut().zip(digits.bytes()) {
             *dst = digit - b'0';
         }
@@ -36,9 +38,8 @@ pub fn parse(text: &str) -> Option<HighScores> {
 
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
-    let text = match fs::read_to_string(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        other => other?,
+    let Some(text) = crate::storage::read_optional(path)? else {
+        return Ok(());
     };
     let scores = parse(&text)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid high-score table"))?;

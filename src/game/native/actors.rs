@@ -1,3 +1,4 @@
+use super::super::assets::SpriteId;
 use super::Direction;
 use super::Game;
 use super::Hen;
@@ -7,47 +8,56 @@ use super::pixel_position;
 use super::players::random_byte;
 use super::select_sprite;
 use super::sprite::xor_sprite;
+#[cfg(test)]
+pub(super) use super::terrain::tile_index;
+use super::terrain::{probe, store_tile};
 use super::timing;
-use super::{Board, Pickup, Tile};
+#[cfg(test)]
+use super::trace_sites as sites;
 use super::{HenPhase, Update};
+use super::{Pickup, Tile};
 use crate::game::state::SpriteColour;
 
 // A descending player can contact the platform one row above
 // the foot probe. The two sides have different edge and subpixel limits.
 pub(super) fn check_platform(g: &mut Game) -> bool {
-    let dx = g.state.dx;
+    let dx = g.state.motion.dx;
     let left = dx < 0;
     if dx == 0 {
         snapshot!(g, a = g.nz(0), c = false);
         g.cycles += 15;
         return false;
     }
-    g.cycles += if left { 6 } else { 8 };
+    g.cycles += timing::platform_direction(left);
     let at_edge = if left {
-        g.state.x == 0
+        g.state.motion.x == 0
     } else {
-        g.state.x >= 152
+        g.state.motion.x >= 152
     };
     if at_edge {
-        snapshot!(g, a = g.state.x, c = true);
+        snapshot!(g, a = g.state.motion.x, c = true);
         #[cfg(test)]
-        g.nz(g.state.x.wrapping_sub(if left { 1 } else { 152 }));
+        g.nz(g.state.motion.x.wrapping_sub(if left { 1 } else { 152 }));
         g.cycles += 16;
         return true;
     }
     let clear = if left {
-        g.state.offset_x >= 2
+        g.state.motion.offset_x >= 2
     } else {
-        g.state.offset_x < 5
+        g.state.motion.offset_x < 5
     };
     if clear {
-        snapshot!(g, a = g.state.offset_x, c = false);
+        snapshot!(g, a = g.state.motion.offset_x, c = false);
         #[cfg(test)]
-        g.nz(g.state.offset_x.wrapping_sub(if left { 2 } else { 5 }));
+        g.nz(g
+            .state
+            .motion
+            .offset_x
+            .wrapping_sub(if left { 2 } else { 5 }));
         g.cycles += 23;
         return false;
     }
-    if g.state.dy == 2 {
+    if g.state.motion.dy == 2 {
         snapshot!(g, a = 2, c = false);
         #[cfg(test)]
         g.nz(0);
@@ -57,28 +67,18 @@ pub(super) fn check_platform(g: &mut Game) -> bool {
     g.cycles += 21;
     let x = g
         .state
+        .motion
         .tile_x
         .wrapping_add_signed(if left { -1 } else { 1 });
-    let height = g.state.offset_y.wrapping_add_signed(g.state.dy);
-    let mut y = g.state.tile_y;
-    g.cycles += 20;
-    if height < 8 {
-        g.cycles += 1;
-    } else if height < 136 {
-        y = y.wrapping_add(1);
-        g.cycles += 5;
-    } else {
-        y = y.wrapping_sub(1);
-        g.cycles += 7;
-    }
+    let height = g
+        .state
+        .motion
+        .offset_y
+        .wrapping_add_signed(g.state.motion.dy);
+    let y = super::Board::side_row(g.state.motion.tile_y, height);
+    g.cycles += timing::platform_height(height);
     snapshot!(g, a = height, x = x, y = y);
-    let tile = probe(
-        g,
-        #[cfg(test)]
-        if left { 8871 } else { 8934 },
-        x,
-        y,
-    );
+    let tile = at_site!(g, sites::SIDE_LOW[usize::from(left)], probe(g, x, y));
     g.cycles += 18;
     #[cfg(test)]
     {
@@ -89,19 +89,17 @@ pub(super) fn check_platform(g: &mut Game) -> bool {
         g.cycles += 1;
         return true;
     }
-    snapshot!(g, a = g.nz(g.state.dy as u8));
+    snapshot!(g, a = g.nz(g.state.motion.dy as u8));
     g.cycles += 5;
-    if g.state.dy >= 0 {
+    if g.state.motion.dy >= 0 {
         g.cycles += 1;
         return false;
     }
     snapshot!(g, x = x, y = y.wrapping_add(1));
-    let tile = probe(
+    let tile = at_site!(
         g,
-        #[cfg(test)]
-        if left { 8886 } else { 8949 },
-        x,
-        y.wrapping_add(1),
+        sites::SIDE_HIGH[usize::from(left)],
+        probe(g, x, y.wrapping_add(1))
     );
     #[cfg(test)]
     {
@@ -121,7 +119,7 @@ pub(super) fn check_platform(g: &mut Game) -> bool {
 
 pub(super) fn erase_pickup(g: &mut Game, kind: Pickup, x: u8, y: u8) {
     #[cfg(test)]
-    let address = if kind == Pickup::Grain { 8983 } else { 8964 };
+    let address = sites::ERASE_ITEM[usize::from(kind == Pickup::Grain)];
 
     #[cfg(test)]
     {
@@ -134,40 +132,46 @@ pub(super) fn erase_pickup(g: &mut Game, kind: Pickup, x: u8, y: u8) {
     {
         g.pop();
         g.x = x;
-        g.a = kind.sprite();
+        g.a = kind.sprite().code();
     }
     traced!(address + 11, draw_tile(g, x, y, kind.sprite()));
     g.cycles += 38;
 }
 pub(super) fn draw_player(g: &mut Game) {
     g.cycles += 35;
-    draw_character(
+    at_site!(
         g,
-        g.state.player_sprite(),
-        g.state.x,
-        g.state.y,
-        #[cfg(test)]
-        9002,
+        sites::DRAW_PLAYER_SITE_DRAW_CHARACTER,
+        draw_character(
+            g,
+            g.state.player_sprite(),
+            g.state.motion.x,
+            g.state.motion.y
+        )
     );
 }
 pub(super) fn draw_bird(g: &mut Game) {
     g.cycles += 39;
     snapshot!(g, a = g.a.wrapping_add(15));
-    draw_character(
+    at_site!(
         g,
-        g.state.duck.pose().sprite(),
-        g.state.duck.x,
-        g.state.duck.y,
-        #[cfg(test)]
-        9023,
+        sites::DRAW_BIRD_SITE_DRAW_CHARACTER,
+        draw_character(
+            g,
+            g.state.duck.pose().sprite(),
+            g.state.duck.x,
+            g.state.duck.y
+        )
     );
 }
-fn draw_character(g: &mut Game, sprite: u8, x: u8, y: u8, #[cfg(test)] call: u16) {
+fn draw_character(g: &mut Game, sprite: SpriteId, x: u8, y: u8) {
+    #[cfg(test)]
+    let call = g.trace_site;
     g.state.colour = SpriteColour::ALT_YELLOW;
     let image = traced!(call, select_sprite(g, sprite));
     snapshot!(g, x = x, y = y);
     let position = traced!(call + 7, pixel_position(g, x, y));
-    traced!(call + 10, xor_sprite(g, position, image));
+    traced!(call + 10, xor_sprite(g, position, image, g.state.colour));
 }
 
 // The pecking frame extends eight pixels to the left.
@@ -177,18 +181,34 @@ pub(super) fn draw_hen(g: &mut Game, index: usize) {
     g.state.colour = SpriteColour::CYAN;
     #[cfg(test)]
     {
-        g.a = frame;
-        g.push(frame);
+        g.a = frame.code();
+        g.push(frame.code());
     }
-    let image = traced!(9050, select_sprite(g, frame));
+    let image = traced!(sites::DRAW_HEN_TO_SELECT_SPRITE, select_sprite(g, frame));
     #[cfg(test)]
     g.pop();
     let peck = hen.pose.extends_left();
     let x = if peck { hen.x.wrapping_sub(8) } else { hen.x };
     snapshot!(g, x = x, y = hen.y);
-    let position = traced!(9071, pixel_position(g, x, hen.y));
-    traced!(9074, xor_sprite(g, position, image));
+    let position = traced!(
+        sites::DRAW_HEN_TO_PIXEL_POSITION,
+        pixel_position(g, x, hen.y)
+    );
+    traced!(
+        sites::DRAW_HEN_TO_XOR_SPRITE,
+        xor_sprite(g, position, image, g.state.colour)
+    );
     g.cycles += 64 + if peck { 6 } else { 1 };
+}
+
+pub(super) fn draw_lift(g: &mut Game, height: u8) {
+    #[cfg(test)]
+    let call = g.trace_site;
+    snapshot!(g, a = 5);
+    let image = traced!(call, select_sprite(g, super::super::assets::SpriteId::LIFT));
+    snapshot!(g, x = g.state.lift.x, y = height);
+    let position = traced!(call + 7, pixel_position(g, g.state.lift.x, height));
+    traced!(call + 10, xor_sprite(g, position, image, g.state.colour));
 }
 
 pub(super) fn animate_lift(g: &mut Game) {
@@ -200,11 +220,10 @@ pub(super) fn animate_lift(g: &mut Game) {
     }
     let slot = g.state.lift.moving_slot();
     let second = slot == 1;
-    let y = g.state.lift.y[slot].wrapping_add(2);
-    let next = if y == 224 { 6 } else { y };
+    let (next, reset) = g.state.lift.next_height();
     g.state.colour = SpriteColour::YELLOW;
     #[cfg(test)]
-    let mut calls = [9098, 9127].into_iter();
+    let mut calls = sites::LIFT_UPDATE.into_iter();
     for height in [g.state.lift.y[slot], next] {
         #[cfg(test)]
         let call = calls.next().unwrap();
@@ -212,57 +231,13 @@ pub(super) fn animate_lift(g: &mut Game) {
         {
             g.state.value = height;
         }
-        snapshot!(g, a = 5);
-        let image = traced!(call, select_sprite(g, 5));
-        snapshot!(g, x = g.state.lift.x, y = height);
-        let position = traced!(call + 7, pixel_position(g, g.state.lift.x, height));
-        traced!(call + 10, xor_sprite(g, position, image));
+        at_site!(g, call, draw_lift(g, height));
     }
     snapshot!(g, a = g.nz(!g.state.lift.second));
     g.state.lift.advance(next);
-    g.cycles += timing::lift_step(second, y);
+    g.cycles += timing::lift_step(second, reset);
 }
 
-fn read_tile(g: &mut Game, x: u8, y: u8) -> Tile {
-    if y >= Board::HEIGHT || x >= Board::WIDTH {
-        g.cycles += if y >= Board::HEIGHT { 13 } else { 17 };
-        snapshot!(g, c = true, a = g.nz(0));
-        return Tile::Empty;
-    }
-    let index = traced!(9170, tile_index(g, x, y));
-    g.cycles += timing::tile_access(index, false);
-    let tile = g.state.board.tile(x, y);
-    snapshot!(g, a = g.nz(tile.byte()));
-    tile
-}
-pub(super) fn store_tile(g: &mut Game, x: u8, y: u8, tile: Tile) {
-    let index = traced!(9186, tile_index(g, x, y));
-    g.cycles += timing::tile_access(index, true);
-    g.state.board.set(x, y, tile);
-}
-pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
-    let index = Board::offset(x, y);
-    let cost = timing::tile_index(Board::offset(0, y), index);
-    g.cycles += cost;
-    #[cfg(test)]
-    {
-        // The standalone interpreter test also probes invalid coordinates.
-        let row = y.wrapping_mul(5).wrapping_add((y >> 6) & 1);
-        let low = row << 2;
-        let (index, overflow) = x.overflowing_add(low);
-        g.state.work[3] = low;
-        g.push(g.a);
-        g.push(u8::from(row & 64 != 0) | (u8::from(low == 0) << 1) | (low & 128));
-        g.sp = g.sp.wrapping_add(2);
-        g.c = row & 64 != 0 || overflow;
-        g.x = index;
-        g.nz(g.a);
-        if y >= Board::HEIGHT {
-            g.cycles = g.cycles - cost + 50 + u64::from(overflow);
-        }
-    }
-    index
-}
 // Every eighth update moves the duck. The halfway slot advances the
 // countdown, and the remaining slots rotate through the hens.
 pub(super) fn update_birds(g: &mut Game) {
@@ -278,7 +253,7 @@ pub(super) fn update_birds(g: &mut Game) {
         }
         Update::Hen { index, restarted } => {
             g.cycles += 21;
-            snapshot!(g, a = g.state.schedule.tick);
+            snapshot!(g, a = g.state.schedule.tick());
             snapshot!(g, x = index);
             g.cycles += if restarted { 21 } else { 16 };
             if index >= g.state.hen_count {
@@ -300,58 +275,59 @@ pub(super) fn update_birds(g: &mut Game) {
     }
 }
 
+fn steer_duck(g: &mut Game, right: bool, up: bool) {
+    const MAX_SPEED: i16 = 5;
+    const LOWER_BOUND: u8 = 40;
+    const RIGHT_BOUND: u8 = 144;
+    for (axis, positive) in [(&mut g.state.duck.dx, right), (&mut g.state.duck.dy, up)] {
+        let proposed = i16::from(*axis) + if positive { 1 } else { -1 };
+        if (-MAX_SPEED..=MAX_SPEED).contains(&proposed) {
+            *axis = proposed as i8;
+            g.cycles += 1;
+        } else {
+            g.cycles += 5;
+        }
+    }
+    for (bounce, axis) in [
+        (
+            g.state.duck.y.wrapping_add_signed(g.state.duck.dy) < LOWER_BOUND,
+            &mut g.state.duck.dy,
+        ),
+        (
+            g.state.duck.x.wrapping_add_signed(g.state.duck.dx) >= RIGHT_BOUND,
+            &mut g.state.duck.dx,
+        ),
+    ] {
+        if bounce {
+            *axis = axis.checked_neg().unwrap_or(i8::MIN);
+            g.cycles += 25;
+        } else {
+            g.cycles += 13;
+        }
+    }
+}
+
 fn move_duck(g: &mut Game) {
     let mut right = g.state.duck.pose().faces_right();
     g.cycles += 13;
     if !g.state.duck.released() {
         g.cycles += 1;
     } else {
-        right = g.state.duck.x.wrapping_add(4) < g.state.x;
-        let up = g.state.y.wrapping_add(4) >= g.state.duck.y;
+        right = g.state.duck.x.wrapping_add(4) < g.state.motion.x;
+        let up = g.state.motion.y.wrapping_add(4) >= g.state.duck.y;
         g.cycles += timing::duck_pursuit(right, up);
-        for (axis, positive) in [(&mut g.state.duck.dx, right), (&mut g.state.duck.dy, up)] {
-            let speed = *axis;
-            let proposed = speed.wrapping_add(if positive { 1 } else { -1 });
-            if (-5..=5).contains(&proposed) {
-                *axis = proposed;
-                g.cycles += 1;
-            } else {
-                g.cycles += 5;
-            }
-        }
-        for (bounce, axis) in [
-            (
-                g.state.duck.y.wrapping_add_signed(g.state.duck.dy) < 40,
-                &mut g.state.duck.dy,
-            ),
-            (
-                g.state.duck.x.wrapping_add_signed(g.state.duck.dx) >= 144,
-                &mut g.state.duck.dx,
-            ),
-        ] {
-            if bounce {
-                *axis = axis.wrapping_neg();
-                g.cycles += 25;
-            } else {
-                g.cycles += 13;
-            }
-        }
+        steer_duck(g, right, up);
     }
     #[cfg(test)]
     {
         g.state.work[0] = if right { 0 } else { 2 };
     }
     snapshot!(g, a = g.state.duck.pose);
-    traced!(9368, draw_bird(g));
+    traced!(sites::MOVE_DUCK_TO_DRAW_BIRD, draw_bird(g));
     g.state.duck.advance(right);
     snapshot!(g, a = g.state.duck.pose);
-    traced!(9395, draw_bird(g));
+    traced!(sites::MOVE_DUCK_TO_DRAW_BIRD_2, draw_bird(g));
     g.cycles += 56;
-}
-
-pub(super) fn probe(g: &mut Game, #[cfg(test)] call: u16, x: u8, y: u8) -> Tile {
-    snapshot!(g, x = x, y = y);
-    traced!(call, read_tile(g, x, y))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -369,7 +345,9 @@ impl Directions {
     }
 }
 
-fn unique_direction(g: &mut Game, #[cfg(test)] _call: u16, mask: Directions) -> Option<Direction> {
+fn unique_direction(g: &mut Game, mask: Directions) -> Option<Direction> {
+    #[cfg(test)]
+    let _call = g.trace_site;
     #[cfg(test)]
     {
         g.call(_call);
@@ -381,23 +359,21 @@ fn unique_direction(g: &mut Game, #[cfg(test)] _call: u16, mask: Directions) -> 
 }
 
 fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -> Direction {
-    if let Some(direction) = unique_direction(
+    if let Some(direction) = at_site!(
         g,
-        #[cfg(test)]
-        9516,
-        options,
+        sites::SELECT_DIRECTION_SITE_UNIQUE_DIRECTION,
+        unique_direction(g, options)
     ) {
         g.cycles += 14;
         return direction;
     }
     // At a junction the hen may turn, but cannot double back.
     options.remove(current.opposite());
-    g.cycles += if current.horizontal() { 33 } else { 31 };
-    if let Some(direction) = unique_direction(
+    g.cycles += timing::filter_reverse(current);
+    if let Some(direction) = at_site!(
         g,
-        #[cfg(test)]
-        9553,
-        options,
+        sites::SELECT_DIRECTION_SITE_UNIQUE_DIRECTION_2,
+        unique_direction(g, options)
     ) {
         g.cycles += 14;
         return direction;
@@ -409,13 +385,15 @@ fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -
     g.cycles += 7;
     // Rejected draws still advance the shared random sequence.
     loop {
-        let choice = options.sample(traced!(9574, random_byte(g)));
+        let choice = options.sample(traced!(
+            sites::SELECT_DIRECTION_TO_RANDOM_BYTE,
+            random_byte(g)
+        ));
         g.cycles += 25;
-        if let Some(direction) = unique_direction(
+        if let Some(direction) = at_site!(
             g,
-            #[cfg(test)]
-            9583,
-            choice,
+            sites::SELECT_DIRECTION_SITE_UNIQUE_DIRECTION_3,
+            unique_direction(g, choice)
         ) {
             g.cycles += 11;
             return direction;
@@ -424,8 +402,7 @@ fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -
     }
 }
 
-fn choose_direction(g: &mut Game, i: usize) {
-    let hen = g.state.hen(i);
+fn choose_direction(g: &mut Game, mut hen: Hen) -> Hen {
     let (x, y) = (hen.col, hen.row);
     #[cfg(test)]
     {
@@ -439,17 +416,10 @@ fn choose_direction(g: &mut Game, i: usize) {
         (0, -1, Direction::Down),
         (0, 2, Direction::Up),
     ] {
-        let tile = probe(
+        let tile = at_site!(
             g,
-            #[cfg(test)]
-            match direction as u8 {
-                1 => 9451,
-                2 => 9466,
-                8 => 9484,
-                _ => 9503,
-            },
-            x.wrapping_add_signed(dx),
-            y.wrapping_add_signed(dy),
+            sites::hen_probe(direction),
+            probe(g, x.wrapping_add_signed(dx), y.wrapping_add_signed(dy))
         );
         let accessible = if direction.horizontal() {
             tile.platform()
@@ -467,66 +437,55 @@ fn choose_direction(g: &mut Game, i: usize) {
     {
         g.state.work[2] = direction as u8;
     }
-    g.state.set_hen(i, Hen { direction, ..hen });
+    hen.direction = direction;
     g.cycles += 11;
     if !direction.horizontal() {
         g.cycles += 1;
-        return;
+        return hen;
     }
     let left = direction == Direction::Left;
     g.cycles += if left { 21 } else { 19 };
     let tile = if left {
-        probe(
+        at_site!(
             g,
-            #[cfg(test)]
-            9615,
-            x.wrapping_sub(1),
-            y,
+            sites::CHOOSE_DIRECTION_SITE_PROBE,
+            probe(g, x.wrapping_sub(1), y)
         )
     } else {
-        probe(
+        at_site!(
             g,
-            #[cfg(test)]
-            9626,
-            x.wrapping_add(1),
-            y,
+            sites::CHOOSE_DIRECTION_SITE_PROBE_2,
+            probe(g, x.wrapping_add(1), y)
         )
     };
     if let Tile::Item(Pickup::Grain, _) = tile {
-        g.state.set_hen(
-            i,
-            Hen {
-                phase: HenPhase::LowerHead,
-                ..g.state.hen(i)
-            },
-        );
+        hen.phase = HenPhase::LowerHead;
         g.cycles += 17;
     } else {
         g.cycles += 5;
     }
+    hen
 }
 
 fn move_hen(g: &mut Game, i: usize) {
-    let phase = g.state.hen(i).phase;
+    let hen = g.state.hen(i);
+    let phase = hen.phase;
     g.cycles += 11;
     match phase {
         HenPhase::Choose => {
             g.cycles += 4;
-            choose_direction(g, i);
+            let selected = choose_direction(g, hen);
+            g.state.set_hen(i, selected);
         }
         HenPhase::HalfStep => g.cycles += 3,
         HenPhase::Eat => {
             g.cycles += 53;
-            let left = g.state.hen(i).direction == Direction::Left;
-            let x = g
-                .state
-                .hen(i)
-                .col
-                .wrapping_add_signed(if left { -1 } else { 1 });
-            let y = g.state.hen(i).row;
+            let left = hen.direction == Direction::Left;
+            let x = hen.col.wrapping_add_signed(if left { -1 } else { 1 });
+            let y = hen.row;
             #[cfg(test)]
             {
-                g.state.work[0] = g.state.hen(i).col;
+                g.state.work[0] = hen.col;
                 g.state.work[1] = y;
             }
             #[cfg(test)]
@@ -534,13 +493,7 @@ fn move_hen(g: &mut Game, i: usize) {
                 g.state.work[2] = x;
             }
             g.cycles += if left { 1 } else { 4 };
-            let cell = probe(
-                g,
-                #[cfg(test)]
-                9684,
-                x,
-                y,
-            );
+            let cell = at_site!(g, sites::MOVE_HEN_SITE_PROBE, probe(g, x, y));
             #[cfg(test)]
             {
                 g.state.value = cell.byte();
@@ -548,15 +501,18 @@ fn move_hen(g: &mut Game, i: usize) {
             if let Tile::Item(Pickup::Grain, index) = cell {
                 g.state.active_record_mut().collect(Pickup::Grain, index);
                 snapshot!(g, x = x, y = y);
-                traced!(9710, erase_pickup(g, Pickup::Grain, x, y));
+                traced!(
+                    sites::MOVE_HEN_TO_ERASE_PICKUP,
+                    erase_pickup(g, Pickup::Grain, x, y)
+                );
                 g.cycles += 37;
             } else {
                 g.cycles += 1;
             }
         }
-        _ => g.cycles += 11,
+        HenPhase::LowerHead | HenPhase::Peck | HenPhase::RaiseHead => g.cycles += 11,
     }
-    traced!(9713, draw_hen(g, i));
+    traced!(sites::MOVE_HEN_TO_DRAW_HEN, draw_hen(g, i));
     let mut hen = g.state.hen(i);
     let direction = hen.direction;
     // Choosing a direction can initiate a peck before the first step.
@@ -566,12 +522,12 @@ fn move_hen(g: &mut Game, i: usize) {
         hen.step();
         g.cycles += timing::hen_step(direction, phase == HenPhase::HalfStep);
         g.state.set_hen(i, hen);
-        traced!(9843, draw_hen(g, i));
+        traced!(sites::MOVE_HEN_TO_DRAW_HEN_2, draw_hen(g, i));
     } else {
         hen.peck();
         g.cycles += timing::hen_peck(direction, hen.phase);
         g.state.set_hen(i, hen);
-        traced!(9883, draw_hen(g, i));
+        traced!(sites::MOVE_HEN_TO_DRAW_HEN_3, draw_hen(g, i));
     }
 }
 
@@ -580,26 +536,33 @@ fn collision_delta(position: u8, player: u8) -> i8 {
     position.wrapping_sub(player).cast_signed()
 }
 
+const VERTICAL_RADIUS: i8 = 14;
+
+fn check_hen_contact(g: &mut Game, hen: Hen, more_hens: bool) {
+    const HEN_RADIUS: i8 = 5;
+    let dx = collision_delta(hen.x, g.state.motion.x);
+    g.cycles += 33 + u64::from(more_hens);
+    if (-HEN_RADIUS..=HEN_RADIUS).contains(&dx) {
+        let dy = collision_delta(super::probe_height(hen.y, 1), g.state.motion.y);
+        g.cycles += 19;
+        if (-VERTICAL_RADIUS..=VERTICAL_RADIUS).contains(&dy) {
+            g.state.record_death();
+            g.cycles += 5;
+        } else {
+            g.cycles += 1;
+        }
+    } else {
+        g.cycles += 1;
+    }
+}
+
 pub(super) fn collisions(g: &mut Game) {
     let hens = g.state.hen_count;
     g.cycles += if hens == 0 { 6 } else { 10 };
     for index in 0..hens {
         snapshot!(g, x = index);
         let hen = g.state.hen(usize::from(index));
-        let dx = collision_delta(hen.x, g.state.x);
-        g.cycles += 33 + u64::from(index + 1 < hens);
-        if (-5..=5).contains(&dx) {
-            let dy = collision_delta(super::probe_height(hen.y, 1), g.state.y);
-            g.cycles += 19;
-            if (-14..=14).contains(&dy) {
-                g.state.record_death();
-                g.cycles += 5;
-            } else {
-                g.cycles += 1;
-            }
-        } else {
-            g.cycles += 1;
-        }
+        check_hen_contact(g, hen, index + 1 < hens);
     }
     if hens != 0 {
         #[cfg(test)]
@@ -608,16 +571,24 @@ pub(super) fn collisions(g: &mut Game) {
         }
         snapshot!(g, c = true);
     }
+    check_duck_contact(g);
+}
+
+fn check_duck_contact(g: &mut Game) {
+    const DUCK_HORIZONTAL: std::ops::RangeInclusive<i8> = -9..=1;
     snapshot!(g, a = g.nz(g.state.duck.free));
     g.cycles += 11;
     if !g.state.duck.released() {
         g.cycles += 1;
         return;
     }
-    let dx = collision_delta(g.state.duck.x, g.state.x);
-    let dy = collision_delta(super::probe_height(g.state.duck.y, 5), g.state.y);
+    let dx = collision_delta(g.state.duck.x, g.state.motion.x);
+    let dy = collision_delta(super::probe_height(g.state.duck.y, 5), g.state.motion.y);
     // The duck's hitbox extends farther to the left of the player.
-    for (distance, bounds, cost) in [(dx, -9..=1, 20), (dy, -14..=14, 18)] {
+    for (distance, bounds, cost) in [
+        (dx, DUCK_HORIZONTAL, 20),
+        (dy, -VERTICAL_RADIUS..=VERTICAL_RADIUS, 18),
+    ] {
         g.cycles += cost;
         #[cfg(test)]
         {

@@ -1,4 +1,7 @@
-use super::super::{input::Bindings, phase::DemoScreen};
+use super::super::{
+    input::Bindings,
+    phase::{DemoScreen, MenuWait},
+};
 use super::Caption;
 use super::Game;
 use super::PALETTE;
@@ -9,6 +12,8 @@ use super::requests::{FixedKey, await_host, poll_key, wait};
 use super::scores::{seed_scores, show_scores};
 use super::stages::{draw_level, draw_title, initialise_players, instructions, title_screen};
 use super::timing;
+#[cfg(test)]
+use super::trace_sites as sites;
 
 // Boot, player selection and attract-mode screens. OS key scans may
 // yield to the host, so resume at the exact poll following each wait.
@@ -17,53 +22,34 @@ pub(super) fn boot(g: &mut Game) -> Phase {
     g.trace_call(Attract);
     g.cycles += 6;
     snapshot!(g, a = 140, x = 12, y = g.nz(0));
-    await_host(g, KeyboardRequest, Configured, 12)
+    await_host(g, super::Request::KeyboardBarrier, Configured, 12)
 }
 
 pub(super) fn initialise(g: &mut Game) -> Phase {
     #[cfg(test)]
-    let mut calls = [11033, 11038, 11043, 11048].into_iter();
-    for byte in [22, 2, 5, 5] {
+    let mut calls = sites::INIT_DISPLAY.into_iter();
+    for byte in super::super::mode2::INITIALISE {
         #[cfg(test)]
         let call = calls.next().unwrap();
-        g.emit(
-            #[cfg(test)]
-            call,
-            byte,
-        );
+        at_site!(g, call, g.emit(byte));
     }
     g.state.bindings = Bindings::DEFAULT_KEYS.into();
-    traced!(11071, seed_scores(g));
+    traced!(sites::INITIALISE_TO_SEED_SCORES, seed_scores(g));
     g.cycles += 63;
     FirstEnvelope
 }
 
-pub(super) fn configure_envelopes(g: &mut Game) -> Phase {
-    // Audio uses preconfigured envelopes. Preserve the cost of all three writes.
-    #[cfg(test)]
-    for (x, next) in [
-        (209, SecondEnvelope),
-        (223, ThirdEnvelope),
-        (237, SetPalette),
-    ] {
-        g.x = x;
-        g.y = 47;
-        g.a = g.nz(8);
-        g.call(next.address() - 1);
-        g.resume();
-    }
-    g.cycles += 36;
-    SetPalette
-}
-
 pub(super) fn set_palette(g: &mut Game) -> Phase {
-    for i in (0..16).rev() {
-        g.state.palette = [i as u8, PALETTE[i]];
-        draw_caption(
+    for (i, &colour) in PALETTE.iter().enumerate().rev() {
+        let entry = [i as u8, colour];
+        #[cfg(test)]
+        {
+            g.state.palette = entry;
+        }
+        at_site!(
             g,
-            #[cfg(test)]
-            11120,
-            Caption::Palette,
+            sites::SET_PALETTE_SITE_DRAW_CAPTION,
+            draw_caption(g, Caption::Palette(entry))
         );
     }
     #[cfg(test)]
@@ -79,11 +65,10 @@ pub(super) fn choose_players(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(AnnouncePlayer);
     g.cycles += 6;
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        11155,
-        Caption::PlayerCount,
+        sites::CHOOSE_PLAYERS_SITE_DRAW_CAPTION,
+        draw_caption(g, Caption::PlayerCount)
     );
     g.cycles += 10;
     StartTimeout
@@ -104,24 +89,17 @@ pub(super) fn poll_players(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::One, OnePlayer)
 }
 
-pub(super) fn check_player_count(g: &mut Game, phase: Phase) -> Phase {
-    snapshot!(g, c = true);
-    let (number, following) = match phase {
-        OnePlayer => (1, Some((FixedKey::Two, TwoPlayers))),
-        TwoPlayers => (2, Some((FixedKey::Three, ThreePlayers))),
-        ThreePlayers => (3, Some((FixedKey::Four, FourPlayers))),
-        _ => (4, None),
-    };
-    if std::mem::take(&mut g.key_pressed) {
+pub(super) fn check_player_count(
+    g: &mut Game,
+    number: u8,
+    following: Option<(FixedKey, Phase)>,
+) -> Phase {
+    if std::mem::take(&mut g.keyboard.pressed) {
         g.player_polls = 0;
         g.state.player_count = number;
         g.state.active_players = number;
         snapshot!(g, c = false, a = g.nz(48 + number));
-        g.emit(
-            #[cfg(test)]
-            11258,
-            48 + number,
-        );
+        at_site!(g, sites::CHECK_PLAYER_COUNT_SITE_EMIT, g.emit(48 + number));
         g.cycles += 25;
         return wait(g, 5, StartPlayers);
     }
@@ -164,30 +142,26 @@ pub(super) fn attract(g: &mut Game) -> Phase {
     {
         g.state.menu_depth = g.sp;
     }
-    traced!(11380, title_screen(g));
+    traced!(sites::ATTRACT_TO_TITLE_SCREEN, title_screen(g));
     g.cycles += 11;
     HighScores
 }
 
 pub(super) fn display_high_scores(g: &mut Game) -> Phase {
-    g.emit(
-        #[cfg(test)]
-        11385,
-        16,
+    at_site!(
+        g,
+        sites::DISPLAY_HIGH_SCORES_SITE_EMIT,
+        g.emit(super::super::mode2::CLEAR_GRAPHICS)
     );
-    traced!(11388, draw_title(g));
-    traced!(11391, show_scores(g));
+    traced!(sites::DISPLAY_HIGH_SCORES_TO_DRAW_TITLE, draw_title(g));
+    traced!(sites::DISPLAY_HIGH_SCORES_TO_SHOW_SCORES, show_scores(g));
     g.cycles += 20;
     ScoreInstructions
 }
 
-pub(super) fn show_instructions(g: &mut Game, phase: Phase) -> Phase {
+pub(super) fn show_instructions(g: &mut Game, screen: DemoScreen) -> Phase {
     traced!(
-        if phase == ScoreInstructions {
-            11394
-        } else {
-            11433
-        },
+        sites::INSTRUCTIONS[usize::from(screen == DemoScreen::Scores)],
         instructions(g)
     );
     snapshot!(g, a = g.nz(30));
@@ -196,30 +170,30 @@ pub(super) fn show_instructions(g: &mut Game, phase: Phase) -> Phase {
     {
         g.state.counter = 30;
     }
-    let next = if phase == ScoreInstructions {
-        ScoreWait
+    let next = if screen == DemoScreen::Scores {
+        MenuWait::Scores
     } else {
-        KeyWait
+        MenuWait::Keys
     };
     wait_for_menu_input(g, next, 17)
 }
 
-pub(super) fn begin_demo(g: &mut Game, phase: Phase) -> Phase {
+pub(super) fn begin_demo(g: &mut Game, screen: DemoScreen) -> Phase {
     snapshot!(g, a = g.nz(20));
     g.attract_wait = 20;
     #[cfg(test)]
     {
         g.state.counter = 20;
     }
-    let next = if phase == ScoreDemo {
-        ScoreDemoWait
+    let next = if screen == DemoScreen::Scores {
+        MenuWait::ScoreDemo
     } else {
-        KeyDemoWait
+        MenuWait::KeyDemo
     };
     wait_for_menu_input(g, next, 11)
 }
 
-pub(super) fn wait_for_start(g: &mut Game, phase: Phase) -> Phase {
+pub(super) fn wait_for_start(g: &mut Game, wait: MenuWait) -> Phase {
     g.attract_wait -= 1;
     #[cfg(test)]
     {
@@ -228,27 +202,27 @@ pub(super) fn wait_for_start(g: &mut Game, phase: Phase) -> Phase {
     #[cfg(test)]
     g.nz(g.state.counter);
     if g.attract_wait != 0 {
-        return wait_for_menu_input(g, phase, 14);
+        return wait_for_menu_input(g, wait, 14);
     }
-    match phase {
-        ScoreDemoWait => {
-            g.emit(
-                #[cfg(test)]
-                11424,
-                16,
+    match wait {
+        MenuWait::ScoreDemo => {
+            at_site!(
+                g,
+                sites::WAIT_FOR_START_SITE_EMIT,
+                g.emit(super::super::mode2::CLEAR_GRAPHICS)
             );
-            traced!(11427, draw_title(g));
+            traced!(sites::WAIT_FOR_START_TO_DRAW_TITLE, draw_title(g));
             #[cfg(test)]
             g.trace_call(KeyInstructions);
             g.cycles += 27;
             ShowBindings
         }
-        KeyDemoWait => {
+        MenuWait::KeyDemo => {
             g.cycles += 10;
             HighScores
         }
-        _ => {
-            g.pending.demo = if phase == ScoreWait {
+        MenuWait::Scores | MenuWait::Keys => {
+            g.pending.demo = if matches!(wait, MenuWait::Scores) {
                 DemoScreen::Scores
             } else {
                 DemoScreen::Keys
@@ -262,20 +236,21 @@ pub(super) fn wait_for_start(g: &mut Game, phase: Phase) -> Phase {
 }
 
 pub(super) fn demo(g: &mut Game) -> Phase {
-    g.state.level = traced!(11464, random_byte(g)) % super::LAYOUTS.len() as u8;
+    g.state.level =
+        traced!(sites::DEMO_TO_RANDOM_BYTE, random_byte(g)) % super::LAYOUTS.len() as u8;
     g.state.layout = g.state.level;
-    traced!(11475, draw_level(g));
-    let next = EndDemo;
+    traced!(sites::DEMO_TO_DRAW_LEVEL, draw_level(g));
+    let next = super::super::phase::SpawnDestination::Demo;
     g.pending.spawn = Some(next);
     #[cfg(test)]
-    g.trace_call(next);
+    g.trace_call(next.resume());
     g.cycles += 29;
     Spawn
 }
 
 pub(super) fn check_start(g: &mut Game) -> Phase {
     snapshot!(g, c = true);
-    if !std::mem::take(&mut g.key_pressed) {
+    if !std::mem::take(&mut g.keyboard.pressed) {
         g.cycles += 5;
         return poll_key(g, FixedKey::Redefine, CheckRedefine);
     }
@@ -286,7 +261,7 @@ pub(super) fn check_start(g: &mut Game) -> Phase {
 
 pub(super) fn check_redefine(g: &mut Game) -> Phase {
     snapshot!(g, c = true);
-    if !std::mem::take(&mut g.key_pressed) {
+    if !std::mem::take(&mut g.keyboard.pressed) {
         #[cfg(test)]
         g.nz(0);
         return g.transition(StartDelay, 10);
@@ -297,11 +272,6 @@ pub(super) fn check_redefine(g: &mut Game) -> Phase {
     g.trace_call(RestartTitle);
     g.cycles += 16;
     Redefine
-}
-
-pub(super) fn restart_title(g: &mut Game) -> Phase {
-    g.cycles += 3;
-    HighScores
 }
 
 pub(super) fn menu_input(g: &mut Game) -> Phase {
@@ -317,10 +287,16 @@ pub(super) fn start_delay(g: &mut Game) -> Phase {
     MenuDelay
 }
 
-fn wait_for_menu_input(g: &mut Game, screen: Phase, cycles: u64) -> Phase {
-    g.pending.menu = Some(screen);
+fn wait_for_menu_input(g: &mut Game, screen: MenuWait, cycles: u64) -> Phase {
     #[cfg(test)]
-    g.trace_call(screen);
+    {
+        g.trace_call(screen.into());
+        g.pending.menu = Some(screen.into());
+    }
+    #[cfg(not(test))]
+    {
+        g.pending.menu = Some(screen);
+    }
     g.cycles += cycles;
     MenuInput
 }
@@ -341,5 +317,5 @@ pub(in crate::game) fn advance_delay(g: &mut Game, budget: u64) -> Phase {
     }
     g.menu_ticks = 0;
     let next = g.pending.menu.take().expect("menu wait");
-    g.transition(next, 0)
+    g.transition(next.into(), 0)
 }

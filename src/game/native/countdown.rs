@@ -1,3 +1,5 @@
+#[cfg(test)]
+use super::trace_sites as sites;
 use super::{Game, scores::draw_digit, timing};
 use crate::game::state::SpriteColour;
 
@@ -17,8 +19,8 @@ impl Counter {
 
     fn column(self) -> u8 {
         match self {
-            Self::Timer => 145,
-            Self::Bonus => 102,
+            Self::Timer => super::stages::TIMER_X,
+            Self::Bonus => super::stages::BONUS_X,
         }
     }
 }
@@ -45,8 +47,8 @@ fn decrement(digits: [u8; 3]) -> impl Iterator<Item = DigitChange> {
 fn countdown(g: &mut Game, counter: Counter) -> bool {
     #[cfg(test)]
     let (call, draw) = match counter {
-        Counter::Timer => (9902, 10003),
-        Counter::Bonus => (9954, 10022),
+        Counter::Timer => sites::TIMER,
+        Counter::Bonus => sites::BONUS,
     };
     g.cycles += 5;
     for DigitChange { index, old, new } in decrement(*counter.digits(g)) {
@@ -104,15 +106,16 @@ pub(super) fn advance_clock(g: &mut Game) {
     }
     g.cycles += 6;
     snapshot!(g, a = g.nz(g.state.timer[2]));
+    #[cfg(test)]
     if g.state.timer[2] != 0 {
-        #[cfg(test)]
-        {
-            g.c = g.a >= 5;
-            g.nz(g.a.wrapping_sub(5));
-        }
-        g.cycles += 4;
-        if g.state.timer[2] != 5 {
-            g.cycles += 6;
+        g.c = g.a >= 5;
+        g.nz(g.a.wrapping_sub(5));
+    }
+    match g.state.timer[2] {
+        0 => g.cycles += 0,
+        5 => g.cycles += 4,
+        _ => {
+            g.cycles += 10;
             return;
         }
     }
@@ -127,14 +130,7 @@ pub(super) fn advance_clock(g: &mut Game) {
 }
 pub(super) fn decrement_bonus(g: &mut Game) {
     if countdown(g, Counter::Bonus) {
-        #[cfg(test)]
-        {
-            g.state.bonus_done = g.state.bonus_done.wrapping_add(1);
-        }
-        #[cfg(not(test))]
-        {
-            g.state.bonus_done = true;
-        }
+        g.state.finish_bonus();
         #[cfg(test)]
         g.nz(g.state.bonus_done);
         g.cycles += 5;

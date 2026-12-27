@@ -94,7 +94,10 @@ impl Display {
                 continue;
             };
             let (w, h) = mode.size();
-            if w < 640 || h < 512 || original.framebuffer().is_none() {
+            if usize::from(w) < crate::display::WIDTH
+                || usize::from(h) < crate::display::HEIGHT
+                || original.framebuffer().is_none()
+            {
                 continue;
             }
             let size = (u32::from(w), u32::from(h));
@@ -182,11 +185,11 @@ impl Drop for Display {
 }
 
 fn scale(pixels: &[u32], dst: &mut [u8], width: usize, height: usize, pitch: usize) {
-    let factor = (width / 640).min(height / 512);
-    let x = (width - 640 * factor) / 2;
-    let y = (height - 512 * factor) / 2;
-    for (row, src) in pixels.chunks_exact(640).enumerate() {
-        let mut line = [0u8; 640 * 4];
+    let factor = (width / crate::display::WIDTH).min(height / crate::display::HEIGHT);
+    let x = (width - crate::display::WIDTH * factor) / 2;
+    let y = (height - crate::display::HEIGHT * factor) / 2;
+    for (row, src) in pixels.chunks_exact(crate::display::WIDTH).enumerate() {
+        let mut line = [0u8; crate::display::WIDTH * 4];
         for (bytes, pixel) in line.chunks_exact_mut(4).zip(src) {
             bytes.copy_from_slice(&pixel.to_le_bytes());
         }

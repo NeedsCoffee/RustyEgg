@@ -37,16 +37,28 @@ fn code(key: Key) -> usize {
 }
 
 struct Keys {
-    held: [bool; 128],
-    pressed: [bool; 128],
+    state: crate::keymap::KeyState<128>,
     extended: u8,
+}
+
+#[cfg(test)]
+impl std::ops::Deref for Keys {
+    type Target = crate::keymap::KeyState<128>;
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+#[cfg(test)]
+impl std::ops::DerefMut for Keys {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.state
+    }
 }
 
 impl Keys {
     fn new() -> Self {
         Self {
-            held: [false; 128],
-            pressed: [false; 128],
+            state: crate::keymap::KeyState::new(),
             extended: 0,
         }
     }
@@ -63,8 +75,7 @@ impl Keys {
             return;
         }
         let down = byte < 128;
-        self.pressed[key] |= down && !self.held[key];
-        self.held[key] = down;
+        self.state.feed(key, down);
     }
 }
 
@@ -133,7 +144,7 @@ impl Terminal {
     }
 
     pub fn read_keys(&mut self) -> io::Result<()> {
-        self.keys.pressed.fill(false);
+        self.keys.state.clear_edges();
         let mut bytes = [0; 256];
         let mut input = io::stdin().lock();
         loop {
@@ -149,14 +160,14 @@ impl Terminal {
     }
 
     pub fn down(&self, key: Key) -> bool {
-        self.keys.held[code(key)]
+        self.keys.state.held[code(key)]
     }
     pub fn pressed(&self, key: Key) -> bool {
-        self.keys.pressed[code(key)]
+        self.keys.state.pressed[code(key)]
     }
     pub fn quit(&self) -> bool {
         STOP.load(Ordering::Relaxed)
-            || self.keys.pressed[F12]
+            || self.keys.state.pressed[F12]
             || (self.down(Key::LeftCtrl) && self.pressed(Key::C))
     }
 }

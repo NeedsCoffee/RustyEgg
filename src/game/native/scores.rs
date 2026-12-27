@@ -10,6 +10,8 @@ use super::players::trace_score_row;
 use super::requests::await_host;
 use super::select_sprite;
 use super::sprite::xor_sprite;
+#[cfg(test)]
+use super::trace_sites as sites;
 use crate::game::state::SpriteColour;
 
 // The first two digits of a player's eight-byte decimal score are hidden.
@@ -29,12 +31,20 @@ pub(super) fn add_score(g: &mut Game, award: Award) {
         }
         snapshot!(g, c = carry, a = digit);
         g.cycles += super::timing::score_digit(earns_life, carry);
+        #[cfg(test)]
         if carry {
-            traced!(6863, score_digit(g, place, old, digit));
-            snapshot!(g, a = 1, x = g.nz(place.wrapping_sub(1)));
-            g.cycles += if place == 0 { 12 } else { 7 };
+            traced!(
+                sites::ADD_SCORE_TO_SCORE_DIGIT,
+                score_digit(g, place, old, digit)
+            );
         } else {
             score_digit(g, place, old, digit);
+        }
+        #[cfg(not(test))]
+        score_digit(g, place, old, digit);
+        if carry {
+            snapshot!(g, a = 1, x = g.nz(place.wrapping_sub(1)));
+            g.cycles += if place == 0 { 12 } else { 7 };
         }
     }
 }
@@ -47,13 +57,13 @@ fn score_digit(g: &mut Game, place: u8, old: u8, new: u8) {
         g.cycles += 10;
         return;
     }
-    let x = g.state.score_x.wrapping_add(5 * (place + 1));
+    let x = g.state.score_origin().wrapping_add(5 * (place + 1));
     #[cfg(test)]
     {
         g.state.work.copy_from_slice(&[x, new, place, old]);
     }
     #[cfg(test)]
-    let mut calls = [6900, 6909].into_iter();
+    let mut calls = sites::SCORE_REDRAW.into_iter();
     for digit in [old, new] {
         #[cfg(test)]
         let call = calls.next().unwrap();
@@ -66,14 +76,20 @@ fn score_digit(g: &mut Game, place: u8, old: u8, new: u8) {
 pub(super) fn draw_digit(g: &mut Game, x: u8, y: u8, digit: u8) {
     #[cfg(test)]
     g.push(digit);
-    let position = traced!(6916, pixel_position(g, x, y));
+    let position = traced!(sites::DRAW_DIGIT_TO_PIXEL_POSITION, pixel_position(g, x, y));
     #[cfg(test)]
     {
         g.pop();
-        g.a = digit.wrapping_add(31);
+        g.a = super::super::assets::SpriteId::digit(digit).code();
     }
-    let image = traced!(6923, select_sprite(g, digit.wrapping_add(31)));
-    traced!(6926, xor_sprite(g, position, image));
+    let image = traced!(
+        sites::DRAW_DIGIT_TO_SELECT_SPRITE,
+        select_sprite(g, super::super::assets::SpriteId::digit(digit))
+    );
+    traced!(
+        sites::DRAW_DIGIT_TO_XOR_SPRITE,
+        xor_sprite(g, position, image, g.state.colour)
+    );
     g.cycles += 35;
 }
 
@@ -81,11 +97,13 @@ pub(super) fn draw_digit(g: &mut Game, x: u8, y: u8, digit: u8) {
 #[cfg(test)]
 pub(super) const SCORES: usize = 0x430;
 pub(super) fn seed_scores(g: &mut Game) {
-    for entry in &mut g.state.rankings {
-        entry.score.digits.fill(0);
-        entry.score.digits[4] = 1;
-        entry.name = *b"A&F     ";
-    }
+    const STARTING_ROW: super::super::Ranking = super::super::Ranking {
+        score: super::super::Score {
+            digits: [0, 0, 0, 0, 1, 0, 0, 0],
+        },
+        name: *b"A&F     ",
+    };
+    g.state.rankings.fill(STARTING_ROW);
     snapshot!(g, x = 1);
     #[cfg(test)]
     g.invoke(10142, |g| trace_score_row(g, 1));
@@ -98,10 +116,15 @@ pub(super) fn seed_scores(g: &mut Game) {
     g.nz(g.state.counter);
     snapshot!(g, a = 1, y = 4, c = true);
 }
-pub(super) fn find_score(g: &mut Game) -> Option<u8> {
+fn row_y(index: usize) -> u16 {
+    704 - 48 * index as u16
+}
+
+pub(super) fn find_score(g: &mut Game) -> Option<usize> {
     g.cycles += 5;
     let score = g.state.score;
     for index in 0..g.state.rankings.len() {
+        #[cfg(test)]
         let rank = index as u8 + 1;
         #[cfg(test)]
         {
@@ -120,11 +143,11 @@ pub(super) fn find_score(g: &mut Game) -> Option<u8> {
         let qualifies = score > row.score;
         g.cycles += super::timing::score_comparison(equal, qualifies);
         if qualifies {
-            traced!(10223, insert_score(g, rank));
+            traced!(sites::FIND_SCORE_TO_INSERT_SCORE, insert_score(g, index));
             snapshot!(g, y = 7, a = 32, c = true);
             #[cfg(test)]
             g.nz(0);
-            return Some(rank);
+            return Some(index);
         }
         snapshot!(g, y = equal as u8);
     }
@@ -139,13 +162,14 @@ pub(super) fn find_score(g: &mut Game) -> Option<u8> {
     None
 }
 
-fn insert_score(g: &mut Game, rank: u8) {
-    let index = usize::from(rank - 1);
+fn insert_score(g: &mut Game, index: usize) {
+    #[cfg(test)]
+    let rank = index as u8 + 1;
     // The displaced row aliases retired gameplay state only in the oracle.
     #[cfg(test)]
     if rank < 10 {
         let start = SCORES + index * 16;
-        g.state.copy_within(start..start + 16, 48);
+        g.state[..].copy_within(start..start + 16, 48);
     }
     let rows = &mut g.state.rankings;
     let last = rows.len() - 1;
@@ -165,37 +189,35 @@ pub(super) fn show_scores(g: &mut Game) {
     {
         g.state.counter = 1;
     }
-    draw_caption(
+    at_site!(
         g,
-        #[cfg(test)]
-        10306,
-        Caption::Scores,
+        sites::SHOW_SCORES_SITE_DRAW_CAPTION,
+        draw_caption(g, Caption::Scores)
     );
-    g.state.score_line = 704u16.to_le_bytes();
+    #[cfg(test)]
+    {
+        g.state.score_line = row_y(0).to_le_bytes();
+    }
     g.cycles += 27;
-    for rank in 1..=10 {
-        draw_caption(
+    for index in 0..g.state.rankings.len() {
+        let rank = index as u8 + 1;
+        at_site!(
             g,
-            #[cfg(test)]
-            10323,
-            Caption::ScoreLine,
+            sites::SHOW_SCORES_SITE_DRAW_CAPTION_2,
+            draw_caption(g, Caption::ScoreLine(row_y(index)))
         );
         let tens = rank == 10;
-        g.emit(
-            #[cfg(test)]
-            10342,
-            if tens { 49 } else { 32 },
+        at_site!(
+            g,
+            sites::SHOW_SCORES_SITE_EMIT,
+            g.emit(if tens { b'1' } else { b' ' })
         );
-        g.emit(
-            #[cfg(test)]
-            10350,
-            48 + rank % 10,
-        );
+        at_site!(g, sites::SHOW_SCORES_SITE_EMIT_2, g.emit(b'0' + rank % 10));
         snapshot!(g, x = rank);
         #[cfg(test)]
         g.invoke(10355, |g| trace_score_row(g, rank));
         g.cycles += 48;
-        let row = g.state.rankings[usize::from(rank - 1)];
+        let row = g.state.rankings[index];
         g.cycles += 55 + if tens { 7 } else { 1 };
         let mut printed = 0;
         for &digit in &row.score.digits {
@@ -211,10 +233,10 @@ pub(super) fn show_scores(g: &mut Game) {
                 printed += 1;
                 g.cycles += if digit == 0 { 22 } else { 17 };
             }
-            g.emit(
-                #[cfg(test)]
-                10380,
-                if blank { 32 } else { 48 + digit },
+            at_site!(
+                g,
+                sites::SHOW_SCORES_SITE_EMIT_3,
+                g.emit(if blank { 32 } else { 48 + digit })
             );
             g.cycles += 13;
         }
@@ -223,26 +245,20 @@ pub(super) fn show_scores(g: &mut Game) {
             g.state.work[0] = printed;
         }
         g.cycles += 7;
-        g.emit(
-            #[cfg(test)]
-            10390,
-            32,
-        );
+        at_site!(g, sites::SHOW_SCORES_SITE_EMIT_4, g.emit(32));
         for &byte in &row.name {
-            g.emit(
-                #[cfg(test)]
-                10395,
-                byte,
-            );
+            at_site!(g, sites::SHOW_SCORES_SITE_EMIT_5, g.emit(byte));
         }
         g.cycles += 155;
         #[cfg(test)]
         {
             g.state.counter += 1;
         }
-        if rank != 10 {
-            let next = 704 - u16::from(rank) * 48;
-            g.state.score_line = next.to_le_bytes();
+        if index + 1 < g.state.rankings.len() {
+            #[cfg(test)]
+            {
+                g.state.score_line = row_y(index + 1).to_le_bytes();
+            }
             g.cycles += 25;
         }
     }
@@ -257,68 +273,76 @@ pub(super) fn show_scores(g: &mut Game) {
 }
 
 pub(super) fn rank_score(g: &mut Game) -> Phase {
-    let Some(rank) = traced!(10432, find_score(g)) else {
+    let Some(index) = traced!(sites::RANK_SCORE_TO_FIND_SCORE, find_score(g)) else {
         return g.transition(ShowRanking, 19);
     };
-    g.name_rank = rank;
+    g.name_row = Some(index);
     #[cfg(test)]
     {
-        g.state.index = rank;
+        g.state.index = index as u8 + 1;
     }
-    let y = 704 - 48 * u16::from(rank - 1);
-    g.state.name_line = y.to_le_bytes();
-    draw_caption(
+    let y = row_y(index);
+    #[cfg(test)]
+    {
+        g.state.name_line = y.to_le_bytes();
+    }
+    at_site!(
         g,
-        #[cfg(test)]
-        10486,
-        Caption::EnterName,
+        sites::RANK_SCORE_SITE_DRAW_CAPTION,
+        draw_caption(g, Caption::EnterName)
     );
-    show_player_number(
+    at_site!(
         g,
-        #[cfg(test)]
-        10494,
+        sites::RANK_SCORE_SITE_SHOW_PLAYER_NUMBER,
+        show_player_number(g)
     );
-    traced!(10497, show_scores(g));
-    draw_caption(
+    traced!(sites::RANK_SCORE_TO_SHOW_SCORES, show_scores(g));
+    at_site!(
         g,
-        #[cfg(test)]
-        10504,
-        Caption::NameLine,
+        sites::RANK_SCORE_SITE_DRAW_CAPTION_2,
+        draw_caption(g, Caption::NameLine(y))
     );
-    g.cycles += 78 + 27 * u64::from(rank - 1);
+    g.cycles += 78 + 27 * index as u64;
     snapshot!(g, a = 4, x = g.nz(1));
-    await_host(g, KeyboardRequest, FlushKeys, 10)
+    await_host(g, super::Request::KeyboardBarrier, FlushKeys, 10)
 }
 
 pub(super) fn flush_keys(g: &mut Game) -> Phase {
     snapshot!(g, a = 15, x = g.nz(1));
-    await_host(g, KeyboardRequest, DisableEscape, 10)
+    await_host(g, super::Request::KeyboardBarrier, DisableEscape, 10)
 }
 
 pub(super) fn disable_escape(g: &mut Game) -> Phase {
     snapshot!(g, a = 229, x = 1, y = g.nz(0));
-    await_host(g, KeyboardRequest, ReadName, 12)
+    await_host(g, super::Request::KeyboardBarrier, ReadName, 12)
 }
 
 pub(super) fn request_name(g: &mut Game) -> Phase {
-    g.request = Request::Name;
+    let operation = Request::Name;
     snapshot!(g, x = 157, y = 41, a = g.nz(0));
-    await_host(g, SystemRequest, CopyName, 12)
+    await_host(g, operation, CopyName, 12)
 }
 
 pub(super) fn copy_name(g: &mut Game) -> Phase {
-    let rank = std::mem::take(&mut g.name_rank);
+    let index = g.name_row.take().expect("qualified score");
+    #[cfg(test)]
+    let rank = index as u8 + 1;
     snapshot!(g, x = rank);
     #[cfg(test)]
     g.invoke(10541, |g| trace_score_row(g, rank));
-    let name = &g.state.entered_name[..8];
+    #[cfg(not(test))]
+    let (name, len) = (&g.accepted_name.bytes, g.accepted_name.len);
+    #[cfg(test)]
+    let name = &g.state.entered_name[..super::super::NAME_BYTES];
+    #[cfg(test)]
     let len = name
         .iter()
         .position(|&byte| byte == 13)
         .unwrap_or(name.len());
-    let row = &mut g.state.rankings[usize::from(rank - 1)];
+    let row = &mut g.state.rankings[index];
     row.name[..len].copy_from_slice(&name[..len]);
-    g.cycles += 59 + 21 * len as u64 + if len < 8 { 9 } else { 0 } - u64::from(len == 8);
+    g.cycles += 59 + 21 * len as u64 + if len < super::super::NAME_BYTES { 9 } else { 0 }
+        - u64::from(len == super::super::NAME_BYTES);
     #[cfg(test)]
     {
         g.a = name[len.min(7)];

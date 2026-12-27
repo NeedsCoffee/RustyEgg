@@ -3,11 +3,11 @@ use super::Game;
 // Each player keeps a score, bonus and list of collected objects between turns.
 
 pub(super) fn init_player(g: &mut Game) {
-    let bonus = g.state.level.wrapping_add(1);
+    let bonus = g.state.level_number();
     let record = g.state.active_record_mut();
-    record.bonus[0] = bonus.min(9);
-    record.bonus[1..].fill(0);
-    record.bonus_done = Default::default();
+    record.turn.bonus[0] = bonus.min(9);
+    record.turn.bonus[1..].fill(0);
+    record.turn.bonus_done = Default::default();
     record.reset_pickups();
     snapshot!(g, c = bonus >= 10);
     g.cycles += 330 + u64::from(bonus >= 10);
@@ -23,7 +23,10 @@ pub(super) fn load_player(g: &mut Game) {
     }
     g.cycles += 276 + 7 * u64::from(player);
     snapshot!(g, c = true, y = 4, x = 255, a = g.nz(13 + 34 * player));
-    g.state.score_x = 13 + 34 * player;
+    #[cfg(test)]
+    {
+        g.state.score_x = super::super::state::GameState::panel_origin(player) - 14;
+    }
 }
 
 pub(super) fn save_player(g: &mut Game) {
@@ -40,8 +43,8 @@ pub(super) fn save_player(g: &mut Game) {
 }
 
 pub(super) fn reset_state(g: &mut Game) {
-    let difficulty = g.state.level / 8;
-    g.state.layout = g.state.level % 8;
+    let difficulty = g.state.level / super::LAYOUTS.len() as u8;
+    g.state.layout = g.state.level % super::LAYOUTS.len() as u8;
     g.state.difficulty = difficulty;
     g.state.duck.set_released(difficulty != 0);
     g.state.schedule = super::super::schedule::Schedule::new(difficulty);
