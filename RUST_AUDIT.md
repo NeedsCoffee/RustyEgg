@@ -456,8 +456,19 @@ Two temporary source copies used the same additional recording routines. The ori
 
 Default Clippy with `--no-deps -- -D warnings` passed on both Windows configurations and Wasm. Linux Clippy completed with warnings. The strict Linux check stopped at the retained cross-target guard in `build.rs:39` (RP01). The console check also reported four constant-size chunk suggestions in `src/console/kms.rs:191–203` and an owned path comparison in `src/console/terminal.rs:106`. All six diagnostics also occurred on the baseline. No lint was suppressed.
 
+### Post-refactoring macOS verification
+
+[GitHub Actions run 52139187977](https://github.com/NeedsCoffee/RustyEgg/actions/runs/52139187977) checked out `a3d726d9233c338265984e15514c37b8da4c0dd1` on an Apple Silicon macOS 15 runner with SDK 15.5 and Clippy 0.1.101. Intel was cross-compiled. Both desktop checks used the original pedantic and nursery command above. All 261 diagnostic locations and messages matched across architectures. Each target produced 15 more warnings than the original audit, with 22 more library warnings and seven fewer binary warnings. Of the 261 warnings, 101 suggested `const fn`.
+
+| Target | Build script | Library | Desktop binary | Total warnings | Default Clippy | Strict Clippy |
+|---|---:|---:|---:|---:|---|---|
+| `x86_64-apple-darwin` | 9 | 169 | 83 | 261 | Completed with one warning | Failed at `build.rs:39` |
+| `aarch64-apple-darwin` | 9 | 169 | 83 | 261 | Completed with one warning | Failed at `build.rs:39` |
+
+The first job failed during the additional strict Intel check. [Comparison run 52139365450](https://github.com/NeedsCoffee/RustyEgg/actions/runs/52139365450) ran `cargo +stable clippy --locked --target <target> --no-deps --message-format short` with and without `-- -D warnings` for both targets on both `c9f9d87` and `a3d726d`. Every strict invocation stopped at the same pre-existing needless return in `build.rs:39` (RP01), so the comparison job also failed. The guard prevents a Windows host from embedding Windows resources for other targets. No lint was suppressed.
+
 ### Limits and retained behaviour
 
 - **X03** remains unchanged in `src/native/sound.rs`. Moving command application outside the mutex creates an interval during which a producer can finish submitting while the worker is still applying the previous batch. That can advance the producer's next poll. The deterministic mixer tests do not establish equivalence for concurrent arrival times, so the existing lock interval remains authoritative.
-- The macOS checks above apply to the original audit revision. No post-change macOS runner was used. The final Linux checks used WSL with the compiler cache wrapper disabled. They did not drive a physical KMS display or switch a live virtual terminal.
+- The final Linux checks used WSL with the compiler cache wrapper disabled. They did not drive a physical KMS display or switch a live virtual terminal.
 - Results establish equality for the exercised inputs. They do not cover every possible input history, real-time device jitter or all thread interleavings. No performance claim is made.
