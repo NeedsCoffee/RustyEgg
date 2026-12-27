@@ -73,8 +73,11 @@ pub(super) enum PlayerPose {
 }
 
 impl PlayerPose {
-    pub(super) fn at(facing: Facing, offset: u8, moving: bool) -> Self {
-        use PlayerPose::*;
+    pub(super) const fn at(facing: Facing, offset: u8, moving: bool) -> Self {
+        use PlayerPose::{
+            ClimbStep, ClimbStride, Front, Left, LeftStep, LeftStride, Right, RightStep,
+            RightStride,
+        };
         let (rest, step, stride) = match facing {
             Facing::Right => (Right, RightStep, RightStride),
             Facing::Left => (Left, LeftStep, LeftStride),
@@ -87,7 +90,7 @@ impl PlayerPose {
         }
     }
 
-    pub(super) fn sprite(self) -> SpriteId {
+    pub(super) const fn sprite(self) -> SpriteId {
         match self {
             Self::Right => SpriteId::from_code(6),
             Self::RightStep => SpriteId::from_code(7),

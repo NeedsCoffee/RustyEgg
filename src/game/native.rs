@@ -1,17 +1,36 @@
 //! Fixed cycle costs include the original call and branch overhead.
 //! Variable costs preserve frame pacing and audio offsets. Test-only writes
 //! mirror the interpreter's registers and stack for bytewise comparison.
+#[cfg(not(test))]
+use super::phase::Phase::{
+    self, AnnouncePlayer, ApplyBinding, AskUp, Attract, AwardBonus, BeginBinding, Boot,
+    CheckControl, CheckDeath, CheckKeyboard, CheckLevel, CheckPause, CheckQuit, CheckRedefine,
+    CheckResume, CheckShift, CheckStart, CheckUnpause, ChoosePlayers, ClearEscape, ClearGameOver,
+    CollectEgg, CollectGrain, CommitScore, Configured, ContinueBonus, CopyName, Death, DeathSound,
+    Delay, Demo, DisableEscape, EndDemo, EndMovementSound, EnterScore, FirstEnvelope, FlushKeys,
+    FourPlayers, HighScores, Initialise, Input, KeyDemo, KeyDemoWait, KeyInstructions, KeyWait,
+    KeyboardRequest, ListBindings, LoseLife, MenuDelay, MenuInput, Move, NextLevel, NextNote,
+    NextPlayer, OnePlayer, PlacePlayer, PlayFootstep, PollPlayers, PollResume, PollWhilePaused,
+    RankScore, ReadClock, ReadControls, ReadName, Ready, Redefine, RejectBinding, RestartTitle,
+    RetirePlayer, ScanControl, ScanKeyboard, ScanShift, ScoreDemo, ScoreDemoWait,
+    ScoreInstructions, ScoreWait, SetPalette, ShowBindings, ShowRanking, Spawn, StartBonus,
+    StartDelay, StartLevel, StartPlayers, StartTimeout, SystemRequest, ThreePlayers, TwoPlayers,
+    UpdateActors, ValidateBinding,
+};
+#[cfg(test)]
 use super::phase::Phase::{self, *};
 
 use super::{
     Game, Note, Request,
-    assets::{Caption, DEATH_NOTES, LAYOUTS, PALETTE, Sprite},
+    assets::{Caption, DEATH_NOTES, LAYOUT_COUNT, LAYOUTS, PALETTE, Sprite},
     board::{Board, Pickup, Tile},
     hen::{Direction, Hen, HenPhase},
     player::PlayerPose,
     schedule::Update,
     state::{Action, Facing},
 };
+use requests::FixedKey;
+
 // Omit register expressions entirely from production, including reads
 // of registers that exist only in the reference build.
 macro_rules! snapshot {
@@ -119,11 +138,13 @@ fn select_sprite(g: &mut Game, sprite: super::assets::SpriteId) -> &'static Spri
 // Host-visible stops include audio queue stalls, player input, timer waits
 // and the two bonus-countdown presentation boundaries.
 pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
+    #[cfg(test)]
+    trace_entry(g, phase);
     match phase {
         ShowBindings | Redefine => controls::display_bindings(g, phase),
         ListBindings => controls::list_bindings(g),
         BeginBinding => controls::begin_binding(g),
-        AskUp => controls::begin_key_selection(g),
+        AskUp => controls::start_binding(g, 0),
         ScanShift => controls::scan_modifier(g, super::input::Modifier::Shift),
         ScanControl => controls::scan_modifier(g, super::input::Modifier::Control),
         CheckShift => controls::check_modifier(g, super::input::Modifier::Shift),
@@ -136,24 +157,15 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
         CheckPause => controls::check_pause_key(g, controls::PauseCheck::Pause),
         CheckResume => controls::check_pause_key(g, controls::PauseCheck::Resume),
         CheckQuit => controls::check_pause_key(g, controls::PauseCheck::Quit),
-        PollWhilePaused => controls::poll_while_paused(g),
+        PollWhilePaused => call(g, CheckUnpause, controls::poll_while_paused),
         CheckUnpause => controls::check_unpause(g),
         ReadControls => controls::read_controls(g),
         ApplyBinding => controls::apply_binding(g),
-        ReadClock => frame::read_clock(g),
+        // Host pacing covers the wait. Reading and resetting takes 44 cycles plus six to resume.
+        ReadClock => g.transition(CheckDeath, 50),
         Input => frame::poll_pause(g),
-        Move => {
-            #[cfg(test)]
-            g.trace_call(PlayFootstep);
-            g.cycles += 6;
-            movement::move_player(g)
-        }
-        PlayFootstep => {
-            #[cfg(test)]
-            g.trace_call(UpdateActors);
-            g.cycles += 6;
-            sound::movement_sound(g)
-        }
+        Move => call(g, PlayFootstep, movement::move_player),
+        PlayFootstep => call(g, UpdateActors, sound::movement_sound),
         UpdateActors => frame::update_actors(g),
         CheckDeath => frame::check_death(g),
         CheckLevel => frame::check_level(g),
@@ -165,12 +177,7 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
         NextLevel => round::next_level(g),
         Death => round::begin_death(g),
         LoseLife => round::lose_life(g),
-        EnterScore => {
-            #[cfg(test)]
-            g.trace_call(ShowRanking);
-            g.cycles += 6;
-            RankScore
-        }
+        EnterScore => call(g, ShowRanking, |_| RankScore),
         ShowRanking => round::show_ranking(g),
         RetirePlayer => round::retire_player(g),
         NextPlayer => round::next_player(g),
@@ -185,34 +192,14 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
         DeathSound | NextNote => sound::play_death_note(g, phase),
         Boot => menu::boot(g),
         Initialise => menu::initialise(g),
-        FirstEnvelope => {
-            // Audio uses preconfigured envelopes. Preserve the cost of all three writes.
-            #[cfg(test)]
-            for (x, next) in [
-                (209, SecondEnvelope),
-                (223, ThirdEnvelope),
-                (237, SetPalette),
-            ] {
-                g.x = x;
-                g.y = 47;
-                g.a = g.nz(8);
-                g.call(next.address() - 1);
-                g.resume();
-            }
-            g.cycles += 36;
-            SetPalette
-        }
+        FirstEnvelope => configure_envelopes(g),
         SetPalette => menu::set_palette(g),
         ChoosePlayers => menu::choose_players(g),
         StartTimeout => menu::start_timeout(g),
         PollPlayers => menu::poll_players(g),
-        OnePlayer => menu::check_player_count(g, 1, Some((requests::FixedKey::Two, TwoPlayers))),
-        TwoPlayers => {
-            menu::check_player_count(g, 2, Some((requests::FixedKey::Three, ThreePlayers)))
-        }
-        ThreePlayers => {
-            menu::check_player_count(g, 3, Some((requests::FixedKey::Four, FourPlayers)))
-        }
+        OnePlayer => menu::check_player_count(g, 1, Some((FixedKey::Two, TwoPlayers))),
+        TwoPlayers => menu::check_player_count(g, 2, Some((FixedKey::Three, ThreePlayers))),
+        ThreePlayers => menu::check_player_count(g, 3, Some((FixedKey::Four, FourPlayers))),
         FourPlayers => menu::check_player_count(g, 4, None),
         StartPlayers => menu::start_players(g),
         Attract => menu::attract(g),
@@ -236,10 +223,7 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
         StartDelay => menu::start_delay(g),
         EndMovementSound => g.transition(UpdateActors, 6),
         CommitScore => g.transition(ShowRanking, 6),
-        EndDemo => {
-            let next = std::mem::take(&mut g.pending.demo).resume();
-            g.transition(next, 6)
-        }
+        EndDemo => end_demo(g),
         CollectEgg | CollectGrain => collect(g),
         Spawn => spawn(g),
         MenuDelay | SystemRequest | KeyboardRequest | Configured | Delay => {
@@ -254,6 +238,48 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
             unreachable!("oracle only")
         }
     }
+}
+
+const fn configure_envelopes(g: &mut Game) -> Phase {
+    g.cycles += 36;
+    SetPalette
+}
+
+#[cfg(test)]
+fn trace_entry(g: &mut Game, phase: Phase) {
+    match phase {
+        FirstEnvelope => trace_envelopes(g),
+        ReadClock => frame::trace_clock(g),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+fn trace_envelopes(g: &mut Game) {
+    // Audio uses preconfigured envelopes. Preserve the cost of all three writes.
+    for (x, next) in [
+        (209, SecondEnvelope),
+        (223, ThirdEnvelope),
+        (237, SetPalette),
+    ] {
+        g.x = x;
+        g.y = 47;
+        g.a = g.nz(8);
+        g.call(next.address() - 1);
+        g.resume();
+    }
+}
+
+fn end_demo(g: &mut Game) -> Phase {
+    let next = std::mem::take(&mut g.pending.demo).resume();
+    g.transition(next, 6)
+}
+
+fn call(g: &mut Game, _resume: Phase, run_phase: impl FnOnce(&mut Game) -> Phase) -> Phase {
+    #[cfg(test)]
+    g.trace_call(_resume);
+    g.cycles += 6;
+    run_phase(g)
 }
 
 #[cfg(test)]

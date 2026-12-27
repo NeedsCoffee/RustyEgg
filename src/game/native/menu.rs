@@ -5,6 +5,13 @@ use super::super::{
 use super::Caption;
 use super::Game;
 use super::PALETTE;
+#[cfg(not(test))]
+use super::Phase::{
+    self, AnnouncePlayer, Attract, CheckRedefine, CheckStart, ChoosePlayers, Configured, Demo,
+    FirstEnvelope, HighScores, MenuDelay, MenuInput, OnePlayer, PollPlayers, Redefine,
+    ScoreInstructions, ShowBindings, Spawn, StartDelay, StartPlayers, StartTimeout,
+};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::drawing::draw_caption;
 use super::players::random_byte;
@@ -41,7 +48,7 @@ pub(super) fn initialise(g: &mut Game) -> Phase {
 
 pub(super) fn set_palette(g: &mut Game) -> Phase {
     for (i, &colour) in PALETTE.iter().enumerate().rev() {
-        let entry = [i as u8, colour];
+        let entry = [u8::try_from(i).unwrap(), colour];
         #[cfg(test)]
         {
             g.state.palette = entry;
@@ -74,7 +81,7 @@ pub(super) fn choose_players(g: &mut Game) -> Phase {
     StartTimeout
 }
 
-pub(super) fn start_timeout(g: &mut Game) -> Phase {
+pub(super) const fn start_timeout(g: &mut Game) -> Phase {
     g.player_polls = timing::PLAYER_SELECTION_POLLS;
     #[cfg(test)]
     {
@@ -236,8 +243,7 @@ pub(super) fn wait_for_start(g: &mut Game, wait: MenuWait) -> Phase {
 }
 
 pub(super) fn demo(g: &mut Game) -> Phase {
-    g.state.level =
-        traced!(sites::DEMO_TO_RANDOM_BYTE, random_byte(g)) % super::LAYOUTS.len() as u8;
+    g.state.level = traced!(sites::DEMO_TO_RANDOM_BYTE, random_byte(g)) % super::LAYOUT_COUNT;
     g.state.layout = g.state.level;
     traced!(sites::DEMO_TO_DRAW_LEVEL, draw_level(g));
     let next = super::super::phase::SpawnDestination::Demo;
@@ -281,22 +287,28 @@ pub(super) fn menu_input(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::Start, CheckStart)
 }
 
-pub(super) fn start_delay(g: &mut Game) -> Phase {
+pub(super) const fn start_delay(g: &mut Game) -> Phase {
     snapshot!(g, x = 0, y = g.nz(0));
     g.cycles += 4;
     MenuDelay
 }
 
+#[cfg(test)]
 fn wait_for_menu_input(g: &mut Game, screen: MenuWait, cycles: u64) -> Phase {
-    #[cfg(test)]
-    {
-        g.trace_call(screen.into());
-        g.pending.menu = Some(screen.into());
-    }
-    #[cfg(not(test))]
-    {
-        g.pending.menu = Some(screen);
-    }
+    g.trace_call(screen.into());
+    queue_menu_wait(g, screen.into(), cycles)
+}
+
+#[cfg(not(test))]
+use queue_menu_wait as wait_for_menu_input;
+
+const fn queue_menu_wait(
+    g: &mut Game,
+    #[cfg(test)] screen: Phase,
+    #[cfg(not(test))] screen: MenuWait,
+    cycles: u64,
+) -> Phase {
+    g.pending.menu = Some(screen);
     g.cycles += cycles;
     MenuInput
 }
@@ -312,7 +324,7 @@ pub(in crate::game) fn advance_delay(g: &mut Game, budget: u64) -> Phase {
         g.nz(if g.x == 0 { g.y } else { g.x });
     }
     if end < timing::DELAY_STEPS {
-        g.menu_ticks = end as u16;
+        g.menu_ticks = u16::try_from(end).unwrap();
         return MenuDelay;
     }
     g.menu_ticks = 0;

@@ -12,6 +12,16 @@ use super::{
     schedule::Schedule,
 };
 use bytemuck::Zeroable;
+#[cfg(not(test))]
+#[repr(u8)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
+enum LifeState {
+    #[default]
+    Alive,
+    Dead,
+}
+
+type PlayerRecords = [PlayerRecord; GameState::PLAYER_SLOTS as usize];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Zeroable)]
 #[repr(u8)]
@@ -68,7 +78,7 @@ pub(super) struct GameState {
     #[cfg(test)]
     pub(super) dead: u8,
     #[cfg(not(test))]
-    dead: bool,
+    life: LifeState,
     pub(super) level: u8,
     #[cfg(test)]
     pub(super) level_ptr: [u8; 2],
@@ -141,7 +151,7 @@ pub(super) struct GameState {
     pub(super) rankings: [Ranking; 10],
     #[cfg(test)]
     pub(super) spare: [u8; 48],
-    pub(super) records: [PlayerRecord; GameState::PLAYER_SLOTS as usize],
+    pub(super) records: PlayerRecords,
     pub(super) board: Board,
     // Three eight-byte MOS sound blocks are mutable game assets.
     #[cfg(test)]
@@ -205,11 +215,11 @@ pub(super) struct PlayerMotion {
 }
 
 impl PlayerMotion {
-    pub(super) fn place_at_spawn(&mut self) {
+    pub(super) const fn place_at_spawn(&mut self) {
         self.x = 60;
         self.y = 32;
     }
-    pub(super) fn align_at_spawn(&mut self) {
+    pub(super) const fn align_at_spawn(&mut self) {
         [self.tile_x, self.tile_y] = [7, 2];
         [self.offset_x, self.offset_y] = [7, 0];
     }
@@ -253,7 +263,7 @@ impl GameState {
 }
 
 impl GameState {
-    pub(super) fn player_sprite(&self) -> super::assets::SpriteId {
+    pub(super) const fn player_sprite(&self) -> super::assets::SpriteId {
         #[cfg(test)]
         {
             super::assets::SpriteId::from_code(self.motion.sprite)
@@ -264,7 +274,7 @@ impl GameState {
         }
     }
 
-    pub(super) fn set_pose(&mut self, pose: PlayerPose) {
+    pub(super) const fn set_pose(&mut self, pose: PlayerPose) {
         #[cfg(test)]
         {
             self.motion.sprite = pose.sprite().code();
@@ -277,7 +287,7 @@ impl GameState {
 
     pub(super) const PLAYER_SLOTS: u8 = 4;
 
-    pub(super) fn finish_bonus(&mut self) {
+    pub(super) const fn finish_bonus(&mut self) {
         #[cfg(test)]
         {
             self.bonus_done = self.bonus_done.wrapping_add(1);
@@ -288,7 +298,7 @@ impl GameState {
         }
     }
 
-    pub(super) fn bonus_finished(&self) -> bool {
+    pub(super) const fn bonus_finished(&self) -> bool {
         #[cfg(test)]
         {
             self.bonus_done != 0
@@ -299,7 +309,7 @@ impl GameState {
         }
     }
 
-    pub(super) fn action(&self) -> Action {
+    pub(super) const fn action(&self) -> Action {
         #[cfg(not(test))]
         {
             self.motion.action
@@ -314,7 +324,7 @@ impl GameState {
         }
     }
 
-    pub(super) fn set_action(&mut self, action: Action) {
+    pub(super) const fn set_action(&mut self, action: Action) {
         #[cfg(not(test))]
         {
             self.motion.action = action;
@@ -326,29 +336,27 @@ impl GameState {
     }
 
     // The oracle stores one row per attribute rather than one record per hen.
+    #[cfg(not(test))]
+    pub(super) const fn hen(&self, index: usize) -> Hen {
+        self.hens[index]
+    }
+    #[cfg(test)]
     pub(super) fn hen(&self, index: usize) -> Hen {
-        #[cfg(not(test))]
-        {
-            self.hens[index]
-        }
-        #[cfg(test)]
-        {
-            Hen {
-                x: self.hen_bytes[0][index],
-                y: self.hen_bytes[1][index],
-                col: self.hen_bytes[2][index],
-                row: self.hen_bytes[3][index],
-                phase: HenPhase::from_byte(self.hen_bytes[4][index]),
-                pose: super::hen::HenPose::ALL[usize::from(self.hen_bytes[5][index])],
-                direction: match self.hen_bytes[6][index] {
-                    0 => Direction::Idle,
-                    bit => Direction::from_bit(bit).expect("invalid hen direction"),
-                },
-            }
+        Hen {
+            x: self.hen_bytes[0][index],
+            y: self.hen_bytes[1][index],
+            col: self.hen_bytes[2][index],
+            row: self.hen_bytes[3][index],
+            phase: HenPhase::from_byte(self.hen_bytes[4][index]),
+            pose: super::hen::HenPose::ALL[usize::from(self.hen_bytes[5][index])],
+            direction: match self.hen_bytes[6][index] {
+                0 => Direction::Idle,
+                bit => Direction::from_bit(bit).expect("invalid hen direction"),
+            },
         }
     }
 
-    pub(super) fn set_hen(&mut self, index: usize, hen: Hen) {
+    pub(super) const fn set_hen(&mut self, index: usize, hen: Hen) {
         #[cfg(not(test))]
         {
             self.hens[index] = hen;
@@ -365,7 +373,7 @@ impl GameState {
         }
     }
 
-    pub(super) fn has_lift(&self) -> bool {
+    pub(super) const fn has_lift(&self) -> bool {
         #[cfg(test)]
         {
             self.lifts != 0
@@ -376,7 +384,7 @@ impl GameState {
         }
     }
 
-    pub(super) fn request_life(&mut self) {
+    pub(super) const fn request_life(&mut self) {
         #[cfg(test)]
         {
             self.extra_life = self.extra_life.wrapping_add(1);
@@ -404,7 +412,7 @@ impl GameState {
         usize::from(player)
     }
 
-    pub(super) fn score_origin(&self) -> u8 {
+    pub(super) const fn score_origin(&self) -> u8 {
         #[cfg(test)]
         {
             self.score_x
@@ -415,11 +423,11 @@ impl GameState {
         }
     }
 
-    pub(super) fn panel_origin(player: u8) -> u8 {
+    pub(super) const fn panel_origin(player: u8) -> u8 {
         27 + 34 * player
     }
 
-    pub(super) fn level_number(&self) -> u8 {
+    pub(super) const fn level_number(&self) -> u8 {
         self.level.wrapping_add(1)
     }
 
@@ -497,48 +505,53 @@ impl GameState {
         &mut self.records[Self::player_slot(self.player)]
     }
 
-    pub(super) fn record_death(&mut self) {
+    pub(super) const fn record_death(&mut self) {
         #[cfg(test)]
         {
             self.dead = self.dead.wrapping_add(1);
         }
         #[cfg(not(test))]
         {
-            self.dead = true;
+            self.life = LifeState::Dead;
         }
     }
 
-    pub(super) fn revive(&mut self) {
-        self.dead = Default::default();
+    pub(super) const fn revive(&mut self) {
+        #[cfg(test)]
+        {
+            self.dead = 0;
+        }
+        #[cfg(not(test))]
+        {
+            self.life = LifeState::Alive;
+        }
     }
 
-    pub(super) fn is_dead(&self) -> bool {
+    pub(super) const fn is_dead(&self) -> bool {
         #[cfg(test)]
         {
             self.dead != 0
         }
         #[cfg(not(test))]
         {
-            self.dead
+            matches!(self.life, LifeState::Dead)
         }
     }
 
+    #[cfg(not(test))]
+    pub(super) const fn facing(&self) -> Facing {
+        self.motion.facing
+    }
+    #[cfg(test)]
     pub(super) fn facing(&self) -> Facing {
-        #[cfg(test)]
-        {
-            match self.motion.facing.cmp(&0) {
-                std::cmp::Ordering::Less => Facing::Left,
-                std::cmp::Ordering::Equal => Facing::Front,
-                std::cmp::Ordering::Greater => Facing::Right,
-            }
-        }
-        #[cfg(not(test))]
-        {
-            self.motion.facing
+        match self.motion.facing.cmp(&0) {
+            std::cmp::Ordering::Less => Facing::Left,
+            std::cmp::Ordering::Equal => Facing::Front,
+            std::cmp::Ordering::Greater => Facing::Right,
         }
     }
 
-    pub(super) fn face(&mut self, facing: Facing) {
+    pub(super) const fn face(&mut self, facing: Facing) {
         #[cfg(test)]
         {
             self.motion.facing = facing as i8;
@@ -571,7 +584,7 @@ impl SpriteColour {
     pub(super) const ALT_YELLOW: Self = Self(32);
     pub(super) const CYAN: Self = Self(128);
 
-    pub(super) fn mask(self, pixel: usize) -> u8 {
+    pub(super) const fn mask(self, pixel: usize) -> u8 {
         self.0 >> (pixel % 2)
     }
 }

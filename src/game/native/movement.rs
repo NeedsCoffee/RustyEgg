@@ -1,5 +1,8 @@
 use super::super::ranking::Award;
 use super::Game;
+#[cfg(not(test))]
+use super::Phase::{self, CollectEgg, CollectGrain, PlayFootstep};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::Request;
 use super::actors::{check_platform, draw_player, erase_pickup};
@@ -47,10 +50,10 @@ struct TilePosition {
     crossings: u64,
 }
 
-fn shifted_tile(tile: u8, offset: u8, delta: i8) -> TilePosition {
-    let next = offset.wrapping_add_signed(delta);
+const fn shifted_tile(tile: u8, offset: u8, delta: i8) -> TilePosition {
     const HALF_RANGE: u8 = 128;
     const AFTER_WRAP: u8 = super::Board::AFTER_WRAP;
+    let next = offset.wrapping_add_signed(delta);
     // The first tile past the signed limit counts as two opposing crossings.
     let (tile, crossings) = match next {
         0..TILE_SIZE => (tile, 0),
@@ -92,7 +95,7 @@ fn player_tile(g: &mut Game, dy: i8) -> Tile {
     )
 }
 
-fn ladder_offset(down: bool) -> i8 {
+const fn ladder_offset(down: bool) -> i8 {
     if down { -1 } else { 2 }
 }
 
@@ -140,20 +143,20 @@ fn walk(g: &mut Game) {
             g.state.motion.dx,
         );
         g.cycles += 41 + crossings;
-        if !at_site!(
+        if at_site!(
             g,
             sites::WALK_SITE_PROBE,
             probe(g, x, g.state.motion.tile_y.wrapping_sub(1))
         )
         .platform()
         {
+            g.cycles += 2;
+        } else {
             let right = offset < TILE_SIZE / 2;
             g.state.motion.drift = if right { 1 } else { -1 };
             g.state.motion.age = u8::from(right);
             g.state.set_action(Action::Fall);
             g.cycles += timing::walk_off_edge(right);
-        } else {
-            g.cycles += 2;
         }
         at_site!(g, sites::WALK_SITE_STOP_AT_WALL, stop_at_wall(g));
     }
@@ -206,11 +209,11 @@ fn climb(g: &mut Game) {
         sites::CLIMB[usize::from(down)],
         player_tile(g, ladder_offset(down))
     );
-    if !tile.ladder() {
+    if tile.ladder() {
+        g.cycles += 1;
+    } else {
         g.state.motion.dy = 0;
         g.cycles += if down { 3 } else { 6 };
-    } else {
-        g.cycles += 1;
     }
 }
 
@@ -281,7 +284,7 @@ fn grab_ladder(g: &mut Game, vertical_input: i8) -> bool {
 pub(super) const FOOT_OFFSET: u8 = 17;
 const CEILING: u8 = 220;
 const LIFT_SPAN: u8 = 10;
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, Copy)]
 enum Landing {
     Jump,
     Fall,
@@ -468,8 +471,8 @@ fn ride(g: &mut Game) {
 }
 
 impl super::super::state::PlayerMotion {
-    fn advance(&mut self) -> u64 {
-        fn advance_axis(pixel: &mut u8, tile: &mut u8, offset: &mut u8, delta: i8) -> u64 {
+    const fn advance(&mut self) -> u64 {
+        const fn advance_axis(pixel: &mut u8, tile: &mut u8, offset: &mut u8, delta: i8) -> u64 {
             *pixel = pixel.wrapping_add_signed(delta);
             let next = shifted_tile(*tile, *offset, delta);
             *offset = next.offset;

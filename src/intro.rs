@@ -22,7 +22,7 @@ pub struct Intro {
     next: usize,
 }
 impl Intro {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self { next: 0 }
     }
     #[cfg(test)]

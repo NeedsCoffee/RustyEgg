@@ -9,7 +9,7 @@ pub const COMPACT_HEIGHT: usize = LOGICAL_HEIGHT;
 pub const fn color(rgb: u32) -> u32 {
     let native = ((rgb & 1) << 16 | (rgb & 2) << 7 | (rgb & 4) >> 2) * 255;
     if cfg!(target_arch = "wasm32") {
-        (native.swap_bytes() >> 8) | 0xff000000
+        (native.swap_bytes() >> 8) | 0xff00_0000
     } else {
         native
     }
@@ -71,7 +71,7 @@ impl Display {
     }
 
     #[cfg(windows)]
-    pub fn dirty_bands(&self) -> u32 {
+    pub const fn dirty_bands(&self) -> u32 {
         self.dirty_bands
     }
 

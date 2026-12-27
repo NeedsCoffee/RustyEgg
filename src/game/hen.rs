@@ -13,7 +13,7 @@ pub(super) enum Direction {
 }
 
 impl Direction {
-    pub(super) fn from_bit(bit: u8) -> Option<Self> {
+    pub(super) const fn from_bit(bit: u8) -> Option<Self> {
         match bit {
             1 => Some(Self::Left),
             2 => Some(Self::Right),
@@ -23,11 +23,11 @@ impl Direction {
         }
     }
 
-    pub(super) fn horizontal(self) -> bool {
+    pub(super) const fn horizontal(self) -> bool {
         matches!(self, Self::Left | Self::Right)
     }
 
-    pub(super) fn opposite(self) -> Self {
+    pub(super) const fn opposite(self) -> Self {
         match self {
             Self::Left => Self::Right,
             Self::Right => Self::Left,
@@ -62,11 +62,11 @@ pub(super) enum HenPhase {
 }
 impl HenPhase {
     #[cfg(test)]
-    pub(super) fn byte(self) -> u8 {
+    pub(super) const fn byte(self) -> u8 {
         [0, 1, 2, 4, 8, 16][self as usize]
     }
 
-    pub(super) fn next(self) -> Self {
+    pub(super) const fn next(self) -> Self {
         match self {
             Self::Choose => Self::HalfStep,
             Self::HalfStep | Self::RaiseHead => Self::Choose,
@@ -121,7 +121,7 @@ impl HenPose {
         Self::PeckLeft,
     ];
 
-    pub(super) fn sprite(self) -> SpriteId {
+    pub(super) const fn sprite(self) -> SpriteId {
         match self {
             Self::Right => SpriteId::from_code(21),
             Self::StepRight => SpriteId::from_code(22),
@@ -136,14 +136,14 @@ impl HenPose {
         }
     }
 
-    pub(super) fn extends_left(self) -> bool {
+    pub(super) const fn extends_left(self) -> bool {
         matches!(self, Self::HeadDownLeft | Self::PeckLeft)
     }
 }
 
 impl Hen {
     pub(super) fn step(&mut self) {
-        use HenPose::*;
+        use HenPose::{Climb, ClimbStep, Left, Right, StepLeft, StepRight};
         let (pixel, tile, step, standing, walking) = match self.direction {
             Direction::Left => (&mut self.x, &mut self.col, -1, Left, StepLeft),
             Direction::Right => (&mut self.x, &mut self.col, 1, Right, StepRight),
@@ -160,8 +160,8 @@ impl Hen {
         self.phase = self.phase.next();
     }
 
-    pub(super) fn peck(&mut self) {
-        use HenPose::*;
+    pub(super) const fn peck(&mut self) {
+        use HenPose::{HeadDownLeft, HeadDownRight, Left, PeckLeft, PeckRight, Right};
         self.phase = self.phase.next();
         self.pose = match (self.direction, self.phase) {
             (Direction::Left, HenPhase::Choose) => Left,

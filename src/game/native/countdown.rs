@@ -17,7 +17,7 @@ impl Counter {
         }
     }
 
-    fn column(self) -> u8 {
+    const fn column(self) -> u8 {
         match self {
             Self::Timer => super::stages::TIMER_X,
             Self::Bonus => super::stages::BONUS_X,
@@ -52,7 +52,7 @@ fn countdown(g: &mut Game, counter: Counter) -> bool {
     };
     g.cycles += 5;
     for DigitChange { index, old, new } in decrement(*counter.digits(g)) {
-        let x = counter.column() + 5 * index as u8;
+        let x = counter.column() + 5 * u8::try_from(index).unwrap();
         #[cfg(test)]
         {
             g.state.index = index as u8;
@@ -121,11 +121,11 @@ pub(super) fn advance_clock(g: &mut Game) {
     }
     g.cycles += 6;
     snapshot!(g, a = g.nz(g.state.bonus_done));
-    if !g.state.bonus_finished() {
+    if g.state.bonus_finished() {
+        g.cycles += 6;
+    } else {
         g.cycles += 1;
         decrement_bonus(g);
-    } else {
-        g.cycles += 6;
     }
 }
 pub(super) fn decrement_bonus(g: &mut Game) {

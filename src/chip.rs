@@ -1,3 +1,4 @@
+use num_traits::ToPrimitive;
 // Counter units are half a divider step, one per 500 kHz sample.
 pub const CLOCK_HZ: u32 = 500_000;
 pub struct Chip {
@@ -21,28 +22,28 @@ pub fn pitch_divider(pitch: u8) -> u16 {
 impl Chip {
     pub const CONTINUATION_DELAY: u32 = 25;
 
-    pub fn period(&self, voice: usize) -> u16 {
+    pub const fn period(&self, voice: usize) -> u16 {
         self.periods[voice]
     }
-    pub fn attenuation(&self, voice: usize) -> u8 {
+    pub const fn attenuation(&self, voice: usize) -> u8 {
         self.attenuation[voice]
     }
 
-    pub fn latch_pitch(voice: usize, divider: u16) -> u8 {
-        0x80 | (voice as u8 * 32) | (divider as u8 & 15)
+    pub const fn latch_pitch(voice: usize, divider: u16) -> u8 {
+        0x80 | (voice.to_le_bytes()[0] * 32) | (divider.to_le_bytes()[0] & 15)
     }
-    pub fn continue_pitch(divider: u16) -> u8 {
-        (divider >> 4) as u8
+    pub const fn continue_pitch(divider: u16) -> u8 {
+        (divider >> 4).to_le_bytes()[0]
     }
-    pub fn set_level(voice: usize, level: u8) -> u8 {
-        0x90 | (voice as u8 * 32) | level
+    pub const fn set_level(voice: usize, level: u8) -> u8 {
+        0x90 | (voice.to_le_bytes()[0] * 32) | level
     }
 
     pub fn new() -> Self {
         let mut levels = [0.; 16];
         let mut gain = 0.25f64;
         for level in &mut levels[..15] {
-            *level = gain as f32;
+            *level = gain.to_f32().unwrap();
             gain *= 10f64.powf(-0.1);
         }
         Self {
@@ -83,13 +84,13 @@ impl Chip {
         for i in 0..4 {
             self.counters[i] -= self.elapsed;
             if self.counters[i] == 0 {
-                let period = if i != 3 {
-                    self.periods[i]
-                } else {
+                let period = if i == 3 {
                     match self.periods[i] & 3 {
                         3 => self.periods[2],
                         v => 16 << v,
                     }
+                } else {
+                    self.periods[i]
                 };
                 self.counters[i] = if period == 0 { 2047 } else { period * 2 - 1 };
                 self.high[i] = !self.high[i];
@@ -128,7 +129,9 @@ impl Chip {
                 count -= 1;
                 continue;
             }
-            let run = count.min(u32::from(self.until_edge)) as u16;
+            let run = self
+                .until_edge
+                .min(u16::try_from(count).unwrap_or(u16::MAX));
             self.elapsed += run;
             self.until_edge -= run;
             count -= u32::from(run);
@@ -144,8 +147,10 @@ impl Chip {
     }
     fn filter(&mut self, delta: f64) -> f32 {
         // BBC output coupling capacitor, 10 kOhm and 4.7 uF.
-        self.filtered = delta + (1. - 1. / 23500.) * self.filtered;
-        self.filtered as f32
+        // Round the product separately before adding the input.
+        let decay = (1. - 1. / 23500.) * self.filtered;
+        self.filtered = delta + decay;
+        self.filtered.to_f32().unwrap()
     }
     // Free-running dividers at the first sample of the autoboot buffer.
     pub fn loader_start() -> Self {
@@ -154,13 +159,13 @@ impl Chip {
         chip.counters = [2055, 2045, 2035, 19];
         chip.high[3] = true;
         chip.attenuation[0] = 2;
-        chip.filtered = -0.042301453478017795 / (1.0_f64 - 1.0 / 23500.).powi(298);
+        chip.filtered = -0.042_301_453_478_017_795 / (1.0_f64 - 1.0 / 23500.).powi(298);
         chip
     }
     // Captured register values and free-running timer phases at the first &29DD.
     pub fn gameplay_start() -> Self {
-        let mut chip = Self::new();
         const STATE: &[u8; 26] = include_bytes!("../assets/chip-state.bin");
+        let mut chip = Self::new();
         let words = STATE.as_chunks::<2>().0;
         let [p0, p1, p2, p3, c0, c1, c2, c3, h0, h1, h2, h3, feedback] =
             std::array::from_fn(|i| u16::from_le_bytes(words[i]));

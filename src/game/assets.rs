@@ -30,7 +30,8 @@ impl Layout {
         bytes
     }
 }
-pub(super) static LAYOUTS: [Layout; 8] = [
+pub(super) const LAYOUT_COUNT: u8 = 8;
+pub(super) static LAYOUTS: [Layout; LAYOUT_COUNT as usize] = [
     Layout {
         platforms: &[
             [1, 0, 19],
@@ -1070,7 +1071,7 @@ pub(super) enum Caption {
     UpArrow,
 }
 impl Caption {
-    pub fn content(self) -> (&'static [u8], u64) {
+    pub const fn content(self) -> (&'static [u8], u64) {
         match self {
 Self::Up=>(b"\x19\x04\xc4\x00\xbc\x02Up .. ",0),
 Self::Down=>(b"\x19\x04@\x00l\x02Down .. ",0),
@@ -1187,17 +1188,17 @@ impl SpriteId {
         Self(54),
         Self(54),
     ];
-    pub(super) fn cage(released: bool) -> Self {
+    pub(super) const fn cage(released: bool) -> Self {
         if released { Self(20) } else { Self(19) }
     }
-    pub(super) fn digit(value: u8) -> Self {
+    pub(super) const fn digit(value: u8) -> Self {
         Self(value.wrapping_add(31))
     }
-    pub(super) fn from_code(code: u8) -> Self {
+    pub(super) const fn from_code(code: u8) -> Self {
         Self(code)
     }
     #[cfg(test)]
-    pub(super) fn code(self) -> u8 {
+    pub(super) const fn code(self) -> u8 {
         self.0
     }
     pub(super) fn image(self) -> &'static Sprite {

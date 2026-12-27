@@ -32,7 +32,7 @@ pub(super) fn key_label(g: &mut Game, code: u8) {
     } else {
         snapshot!(g, y = code);
         g.cycles += 17;
-        if let KeyLabel::Printable = label {
+        if matches!(label, KeyLabel::Printable) {
             #[cfg(test)]
             {
                 g.push(key);
@@ -123,7 +123,7 @@ pub(super) fn show_bindings(g: &mut Game) {
     );
     g.cycles += 117;
 }
-pub(super) fn next_row(g: &mut Game, offset: usize) -> usize {
+pub(super) const fn next_row(g: &mut Game, offset: usize) -> usize {
     let (next, band_end) = crate::game::mode2::next_row(offset);
     g.cycles += if band_end { 40 } else { 23 };
     #[cfg(test)]

@@ -43,8 +43,8 @@ pub(super) fn save_player(g: &mut Game) {
 }
 
 pub(super) fn reset_state(g: &mut Game) {
-    let difficulty = g.state.level / super::LAYOUTS.len() as u8;
-    g.state.layout = g.state.level % super::LAYOUTS.len() as u8;
+    let difficulty = g.state.level / super::LAYOUT_COUNT;
+    g.state.layout = g.state.level % super::LAYOUT_COUNT;
     g.state.difficulty = difficulty;
     g.state.duck.set_released(difficulty != 0);
     g.state.schedule = super::super::schedule::Schedule::new(difficulty);

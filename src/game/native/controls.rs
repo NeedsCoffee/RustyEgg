@@ -2,6 +2,14 @@ use super::super::input::MatrixKey;
 use super::super::input::{Control, Modifier};
 use super::Caption;
 use super::Game;
+#[cfg(not(test))]
+use super::Phase::{
+    self, ApplyBinding, AskUp, BeginBinding, CheckControl, CheckKeyboard, CheckQuit, CheckResume,
+    CheckShift, CheckUnpause, KeyInstructions, ListBindings, Move, PollResume, PollWhilePaused,
+    ReadControls, RejectBinding, RestartTitle, ScanControl, ScanKeyboard, ScanShift, ShowBindings,
+    ValidateBinding,
+};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::Request;
 use super::drawing::{KEY_PROMPTS, draw_caption, key_label, show_bindings};
@@ -57,10 +65,6 @@ pub(super) fn begin_binding(g: &mut Game) -> Phase {
     );
     g.cycles += 26;
     AskUp
-}
-
-pub(super) fn begin_key_selection(g: &mut Game) -> Phase {
-    start_binding(g, 0)
 }
 
 pub(super) fn scan_modifier(g: &mut Game, modifier: Modifier) -> Phase {
@@ -130,7 +134,7 @@ pub(super) fn poll_resume(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::Pause, CheckResume)
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, Copy)]
 pub(super) enum PauseCheck {
     Pause,
     Resume,
@@ -159,11 +163,8 @@ pub(super) fn check_pause_key(g: &mut Game, phase: PauseCheck) -> Phase {
     }
 }
 
-pub(super) fn poll_while_paused(g: &mut Game) -> Phase {
+pub(super) const fn poll_while_paused(g: &mut Game) -> Phase {
     g.pending.paused = true;
-    #[cfg(test)]
-    g.trace_call(CheckUnpause);
-    g.cycles += 6;
     ReadControls
 }
 
@@ -233,10 +234,17 @@ fn poll_control(g: &mut Game) -> Phase {
 #[cfg(test)]
 const BINDING_RETURNS: [Phase; 5] = [SaveUp, SaveDown, SaveLeft, SaveRight, SaveJump];
 
-fn start_binding(g: &mut Game, index: usize) -> Phase {
-    g.pending.prompt_index = index;
-    #[cfg(test)]
+#[cfg(test)]
+pub(super) fn start_binding(g: &mut Game, index: usize) -> Phase {
     g.trace_call(BINDING_RETURNS[index]);
+    select_prompt(g, index)
+}
+
+#[cfg(not(test))]
+pub(super) use select_prompt as start_binding;
+
+pub(super) const fn select_prompt(g: &mut Game, index: usize) -> Phase {
+    g.pending.prompt_index = index;
     g.cycles += 6;
     ScanShift
 }
@@ -317,6 +325,6 @@ pub(super) fn validate_binding(g: &mut Game) -> Phase {
         return start_binding(g, count + 1);
     }
     g.pending.prompt_index = 0;
-    g.keys_changed = true;
+    g.pending_saves.keys = true;
     g.transition(RestartTitle, 9)
 }

@@ -1,6 +1,9 @@
 pub(super) use super::super::input::FixedKey;
 use super::Game;
 use super::Note;
+#[cfg(not(test))]
+use super::Phase::{self, Delay, KeyboardRequest, SystemRequest};
+#[cfg(test)]
 use super::Phase::{self, *};
 use super::Request;
 

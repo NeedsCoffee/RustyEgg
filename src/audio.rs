@@ -181,17 +181,17 @@ impl Synth {
                 }
                 self.pending
                     .push_back((self.clock + offset, Chip::latch_pitch(i, divider)));
-                if i != 3 {
+                if i == 3 {
+                    offset += 72;
+                } else {
                     self.pending.push_back((
                         self.clock + offset + u64::from(Chip::CONTINUATION_DELAY),
                         Chip::continue_pitch(divider),
                     ));
                     offset += 84;
-                } else {
-                    offset += 72;
                 }
             }
-            let level = 15 - (voice.volume / 8) as u8;
+            let level = 15 - u8::try_from(voice.volume / 8).unwrap();
             if self.chip.attenuation(i) != level {
                 self.pending
                     .push_back((self.clock + offset, Chip::set_level(i, level)));
@@ -210,6 +210,7 @@ impl Synth {
         }
     }
 }
+#[derive(Clone, Copy)]
 pub enum Command {
     SkipIntro,
     Begin,
@@ -272,10 +273,10 @@ impl Output {
             let stop = end.min(self.next_event);
             self.synth
                 .chip
-                .accumulate((stop - self.synth.clock) as u32, &mut sum);
+                .accumulate(u32::try_from(stop - self.synth.clock).unwrap(), &mut sum);
             self.synth.clock = stop;
         }
-        sum / count as f32
+        sum / num_traits::ToPrimitive::to_f32(&count).unwrap()
     }
 }
 
@@ -313,7 +314,7 @@ impl Mixer {
             let index = position / u64::from(self.output.rate);
             if index < LOADER_SAMPLES {
                 self.position = Some(position + u64::from(crate::loader_audio::SAMPLE_HZ));
-                return f32::from(self.loader.sample_at(index as usize)) / 128.0;
+                return f32::from(self.loader.sample_at(usize::try_from(index).unwrap())) / 128.0;
             }
             self.position = None;
         }
@@ -330,10 +331,11 @@ type Playback = (cpal::Stream, Sender<Command>);
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 #[inline(never)]
 pub fn start() -> Result<Playback, String> {
+    use cpal::SampleFormat::{F32, F64, I8, I16, I32, I64, U8, U16, U32, U64};
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("No audio output")?;
-    use cpal::SampleFormat::*;
+
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let config = supported.config();
     // Share stream setup and command handling across all device formats.

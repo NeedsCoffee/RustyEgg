@@ -7,13 +7,16 @@ use super::stages::award_life;
 use super::trace_sites as sites;
 
 use super::Game;
+#[cfg(not(test))]
+use super::Phase::{self, AwardBonus, ContinueBonus, NextLevel};
+#[cfg(test)]
 use super::Phase::{self, *};
 
 pub(super) fn check_bonus(g: &mut Game, phase: Phase) -> Phase {
     snapshot!(g, a = g.nz(g.state.bonus_done));
     let finished = g.state.bonus_finished();
     g.cycles += 5 + u64::from(finished != (phase == ContinueBonus));
-    if !finished { AwardBonus } else { NextLevel }
+    if finished { NextLevel } else { AwardBonus }
 }
 
 pub(super) fn award_bonus(g: &mut Game) -> Phase {

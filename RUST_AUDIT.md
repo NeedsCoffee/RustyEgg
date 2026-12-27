@@ -2,6 +2,8 @@
 
 ## Implementation status
 
+**Clippy follow-up** — Both macOS targets now pass with zero warnings under default, pedantic and nursery checks with warnings denied. The [verification record](#clippy-verification) supersedes the earlier lint counts for the updated source. Earlier entries remain historical evidence.
+
 **84 recommendations implemented, one retained after review.** All 85 IDs are accounted for in the [implementation log](#implementation-log). X03 explicitly requires preserving the lock if equivalent scheduling cannot be established. The remaining audit text describes the pre-refactoring source and its original line numbers.
 
 The implementation started from `c9f9d874bc6e51139bebdc6587d9915bd92da90f`. Its Rust code matches the audited revision. The new `src/game/comparison.rs` and `src/game/native/trace_sites.rs` are test-only. Timed board operations now live in `src/game/native/terrain.rs`.
@@ -472,3 +474,52 @@ The first job failed during the additional strict Intel check. [Comparison run 5
 - **X03** remains unchanged in `src/native/sound.rs`. Moving command application outside the mutex creates an interval during which a producer can finish submitting while the worker is still applying the previous batch. That can advance the producer's next poll. The deterministic mixer tests do not establish equivalence for concurrent arrival times, so the existing lock interval remains authoritative.
 - The final Linux checks used WSL with the compiler cache wrapper disabled. They did not drive a physical KMS display or switch a live virtual terminal.
 - Results establish equality for the exercised inputs. They do not cover every possible input history, real-time device jitter or all thread interleavings. No performance claim is made.
+
+## Clippy remediation after 62d386d
+
+Each increment below passed `cargo test --locked` on Windows with test optimization level 2.
+
+- Apply explicit production imports, const accessors and must-use annotations. Preserve separate audio rounding.
+- Guard icon embedding by Windows host and target. Check bounded logo projections with num-traits while keeping the original rounding steps.
+- Make chip byte selection, sample conversions and loader timestamps explicit. Keep 64-bit filter arithmetic and the original output precision.
+- Use checked loader raster coordinates, name glyph coverage and retain the boot-field fallback. Check desktop elapsed time conversions.
+- Pass small copyable game values by value, check bounded duck velocity and group tile crossing constants.
+- Share the layout count between storage and level selection. Bound menu, HUD, score and pickup indices.
+- Preserve low-word timing at each original narrowing point, after rounding and minimum delays.
+- Separate level digits and timer rendering from player panel drawing without changing cycle or trace order.
+- Extract blocking name, audio and delay handling and factor native phase costs. Keep all phase matches exhaustive.
+- Copy the projection epsilon sign exactly, name the raster column and fixed-size storage types, and clarify label, pose and sound branches.
+- Group pending save notifications and distinguish alive and dead states. Preserve the comparison engine's death counter.
+- Make value conversions, RNG access, sprite selection and state updates const-capable. Separate runtime hen decoding and facing comparison from direct field reads.
+- Share the phase call cost and continuation trace across movement, pause and ranking. Keep envelope tracing test-only and make pure motion updates const.
+- Move interpreter returns and stack unwinding into the comparison adapter. Use typed pending requests and shared prompt and menu updates in production.
+- Dispatch initial key selection directly and isolate the clock and envelope comparison hooks from native phase timing.
+- Check GDI dimensions and header sizes, make Win32 pointers explicit and preserve signed band and DPI calculations.
+- Keep the clock trace ahead of the original 50-cycle transition and retain the returned continuation. Consolidate comparison bookkeeping.
+- Remove the unused frame-module phase import after moving the clock transition.
+
+### Clippy verification
+
+[GitHub Actions run 52180573896](https://github.com/NeedsCoffee/RustyEgg/actions/runs/52180573896) checked source snapshot `54123f322a60c15a25abb5ec2e986688274aba4f` against the same Clippy 0.1.101 toolchain, macOS 15.8.3 and SDK 15.5 used for the previous checks. The temporary workflow ran on Apple Silicon, cross-checking Intel. It did not execute macOS gameplay. The checked tree matches the working source, manifests and lockfile. Only this report differs. The temporary branch was removed after verification.
+
+| Target | Prior build script / library / binary | New build script / library / binary | Strict default |
+|---|---:|---:|---|
+| Intel `x86_64-apple-darwin` | 9 / 169 / 83 | 0 / 0 / 0 | Passed |
+| Apple Silicon `aarch64-apple-darwin` | 9 / 169 / 83 | 0 / 0 / 0 | Passed |
+
+Each target passed both commands. The original 261 warnings occurred on each target. The strict failure was one of those warnings.
+
+```sh
+cargo +stable clippy --locked --target "$target" --message-format short -- -W clippy::pedantic -W clippy::nursery -D warnings
+cargo +stable clippy --locked --target "$target" --no-deps -- -D warnings
+```
+
+The icon resource step now runs only when both host and target are Windows. This resolves the redundant return without losing the cross-compilation guard. The existing locked `num-traits` package became a direct build and runtime dependency for numeric conversions. No version changed. The filter still rounds the product before addition. No lint was suppressed, no test assertion was relaxed and no reference data was regenerated in source control.
+
+### Regression evidence for the Clippy changes
+
+- All 18 increments passed the Windows portable regression suite, each with 47 passed and three ignored. Windows native passed 46 with three ignored. Windows portable and Linux portable passed Clippy with pedantic and nursery enabled and warnings denied. Windows native and WebAssembly passed strict default Clippy.
+- A separate comparison against `62d386d` in temporary copies matched 778,734,197 bytes of game state and trace data across 11,862 steps, plus 18,244,848 individual 48 kHz floating-point samples and 26,335 timestamped sound chip writes, byte for byte. The production route independently retained the expected fingerprint `0x8160b4fcd7bc4a34` over the screen, timing and 6,107 sound events.
+- Windows portable release tests passed 47. Ubuntu under WSL passed 43 portable and 45 console tests. Each suite ignored three tests. The console was regression-tested separately from the desktop lint targets.
+- The rebuilt native browser reference matched the existing 33,761,280-byte file. Hosted and offline Wasm matched. The loader matched all 1,193 fields and 572,160 source samples. Browser gameplay matched all 24 captured frames and 576,000 audio samples.
+- Formatting and whitespace checks passed. Tests establish parity for the exercised routes and recordings. They do not cover every possible input sequence, physical device timing or concurrent audio scheduling.

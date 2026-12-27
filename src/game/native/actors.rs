@@ -282,7 +282,7 @@ fn steer_duck(g: &mut Game, right: bool, up: bool) {
     for (axis, positive) in [(&mut g.state.duck.dx, right), (&mut g.state.duck.dy, up)] {
         let proposed = i16::from(*axis) + if positive { 1 } else { -1 };
         if (-MAX_SPEED..=MAX_SPEED).contains(&proposed) {
-            *axis = proposed as i8;
+            *axis = i8::try_from(proposed).expect("speed limited to five");
             g.cycles += 1;
         } else {
             g.cycles += 5;
@@ -310,13 +310,13 @@ fn steer_duck(g: &mut Game, right: bool, up: bool) {
 fn move_duck(g: &mut Game) {
     let mut right = g.state.duck.pose().faces_right();
     g.cycles += 13;
-    if !g.state.duck.released() {
-        g.cycles += 1;
-    } else {
+    if g.state.duck.released() {
         right = g.state.duck.x.wrapping_add(4) < g.state.motion.x;
         let up = g.state.motion.y.wrapping_add(4) >= g.state.duck.y;
         g.cycles += timing::duck_pursuit(right, up);
         steer_duck(g, right, up);
+    } else {
+        g.cycles += 1;
     }
     #[cfg(test)]
     {
@@ -334,13 +334,13 @@ fn move_duck(g: &mut Game) {
 struct Directions(u8);
 
 impl Directions {
-    fn insert(&mut self, direction: Direction) {
+    const fn insert(&mut self, direction: Direction) {
         self.0 |= direction as u8;
     }
-    fn remove(&mut self, direction: Direction) {
+    const fn remove(&mut self, direction: Direction) {
         self.0 &= !(direction as u8);
     }
-    fn sample(self, byte: u8) -> Self {
+    const fn sample(self, byte: u8) -> Self {
         Self(self.0 & byte)
     }
 }
@@ -532,7 +532,7 @@ fn move_hen(g: &mut Game, i: usize) {
 }
 
 // Collision bounds use the shortest signed displacement in wrapping byte coordinates.
-fn collision_delta(position: u8, player: u8) -> i8 {
+const fn collision_delta(position: u8, player: u8) -> i8 {
     position.wrapping_sub(player).cast_signed()
 }
 

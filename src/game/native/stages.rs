@@ -63,6 +63,7 @@ pub(super) fn draw_level(g: &mut Game) {
     seed_actors(g, layout);
 }
 
+#[derive(Clone, Copy)]
 enum Terrain {
     Platform,
     Ladder,
@@ -154,7 +155,7 @@ fn place_items(g: &mut Game, kind: Pickup, items: &[[u8; 2]]) {
     g.state.colour = colour;
     for (item, &[x, y]) in items.iter().enumerate() {
         let has_next = item + 1 < items.len();
-        let i = item as u8;
+        let i = u8::try_from(item).unwrap();
         #[cfg(test)]
         {
             g.state.work[0] = x;
@@ -307,6 +308,10 @@ fn draw_hud(g: &mut Game, timer_cost: u64) {
         stamp(g, 36, 232, SpriteId::HUD[3])
     );
     g.cycles += 80;
+    draw_level_number(g);
+    draw_bonus_and_timer(g, timer_cost);
+}
+fn draw_level_number(g: &mut Game) {
     let level = g.state.level_number();
     let hundreds = level / 100;
     #[cfg(test)]
@@ -334,6 +339,8 @@ fn draw_hud(g: &mut Game, timer_cost: u64) {
         sites::DRAW_HUD_SITE_HUD_DIGIT_3,
         hud_digit(g, 69, level % 10)
     );
+}
+fn draw_bonus_and_timer(g: &mut Game, timer_cost: u64) {
     at_site!(
         g,
         sites::DRAW_HUD_SITE_STAMP_5,
@@ -379,8 +386,7 @@ fn player_panel(g: &mut Game, player: u8) {
         .turn
         .score
         .digits;
-    for (i, &digit) in digits[2..].iter().enumerate() {
-        let i = i as u8;
+    for (i, &digit) in (0_u8..).zip(&digits[2..]) {
         snapshot!(g, x = start + 1 + 5 * i, y = 247, a = digit);
         traced!(
             sites::PLAYER_PANEL_TO_DRAW_DIGIT,
@@ -457,21 +463,16 @@ pub(super) fn title_screen(g: &mut Game) {
 }
 pub(super) fn draw_title(g: &mut Game) {
     g.state.colour = SpriteColour::YELLOW;
-    for (i, letter) in SpriteId::TITLE.into_iter().enumerate() {
+    for (i, letter) in (0_u8..).zip(SpriteId::TITLE) {
         snapshot!(
             g,
-            x = 2 + 15 * i as u8 + if i >= 7 { 7 } else { 0 },
+            x = 2 + 15 * i + if i >= 7 { 7 } else { 0 },
             y = 240,
             a = letter.code()
         );
         traced!(
             sites::TITLE_BASE + 9 * i as u16,
-            title_sprite(
-                g,
-                2 + 15 * i as u8 + if i >= 7 { 7 } else { 0 },
-                240,
-                letter,
-            )
+            title_sprite(g, 2 + 15 * i + if i >= 7 { 7 } else { 0 }, 240, letter,)
         );
     }
     g.cycles += 131;

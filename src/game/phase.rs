@@ -167,7 +167,7 @@ pub(super) enum DemoScreen {
 }
 
 impl DemoScreen {
-    pub(super) fn resume(self) -> Phase {
+    pub(super) const fn resume(self) -> Phase {
         match self {
             Self::Scores => Phase::ScoreDemo,
             Self::Keys => Phase::KeyDemo,
@@ -182,7 +182,7 @@ pub(super) enum SpawnDestination {
 }
 
 impl SpawnDestination {
-    pub(super) fn resume(self) -> Phase {
+    pub(super) const fn resume(self) -> Phase {
         match self {
             Self::Play => Phase::ClearEscape,
             Self::Demo => Phase::EndDemo,
