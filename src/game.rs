@@ -66,7 +66,7 @@ pub struct Game {
     key_pressed: bool,
     scanned_key: Option<u8>,
     name_rank: u8,
-    death_remaining: u8,
+    death_notes: &'static [[u8; 2]],
     player_polls: u16,
     attract_wait: u8,
     #[cfg(test)]
@@ -100,6 +100,7 @@ mod assets;
 mod board;
 mod hen;
 mod input;
+mod mode2;
 mod native;
 mod phase;
 mod player;
@@ -107,6 +108,7 @@ mod ranking;
 mod rng;
 mod schedule;
 mod state;
+use input::FixedKey;
 use phase::Phase::{self, *};
 use state::GameState;
 
@@ -346,7 +348,7 @@ impl Game {
             key_pressed: false,
             scanned_key: None,
             name_rank: 0,
-            death_remaining: 0,
+            death_notes: &[],
             player_polls: 0,
             attract_wait: 0,
             #[cfg(test)]
@@ -547,39 +549,13 @@ impl Game {
                     255 - coord(3) / 4,
                 );
             }
-            16 => {
-                let (left, top, right, bottom) = self.bounds;
-                for y in top..=bottom {
-                    let base = y / 8 * 640 + y % 8;
-                    for x in left / 2..=right / 2 {
-                        self.state.screen[base + x * 8] = 0;
-                    }
-                }
-            }
+            16 => mode2::clear_window(&mut self.state.screen, self.bounds),
             18 => self.ink = v[2],
             25 => self.cursor = (coord(2) / 8, 255 - coord(4) / 4),
             13 => self.cursor.0 = 0,
             10 => self.cursor.1 += 8,
             32..=127 => {
-                let font = include_bytes!("../assets/font.bin");
-                let (x, y) = self.cursor;
-                for r in 0..8 {
-                    for k in 0..8 {
-                        if x + k >= 160 || y + r >= 256 {
-                            continue;
-                        }
-                        let offset = (y + r) / 8 * 640 + (x + k) / 2 * 8 + (y + r) % 8;
-                        let mask = 0xaa >> ((x + k) % 2);
-                        let mut ink = 0;
-                        if font[(b as usize - 32) * 8 + r] & (128 >> k) != 0 {
-                            for i in 0..4 {
-                                ink |= ((self.ink >> i) & 1) << (2 * i + 1);
-                            }
-                        }
-                        self.state.screen[offset] =
-                            (self.state.screen[offset] & !mask) | (ink >> ((x + k) % 2));
-                    }
-                }
+                mode2::draw_character(&mut self.state.screen, self.cursor, b, self.ink);
                 self.cursor.0 += 8;
             }
             _ => {}
@@ -685,7 +661,7 @@ impl Game {
             let pending = |g: &Game| {
                 (
                     g.name_rank,
-                    g.death_remaining,
+                    g.death_notes,
                     g.attract_wait,
                     g.player_polls,
                     g.candidate,
@@ -727,6 +703,10 @@ impl Game {
         }
     }
 
+    fn key_down(&self, key: FixedKey) -> bool {
+        self.keys.contains(&(key as u8))
+    }
+
     fn step_inner<const REFERENCE: bool>(&mut self) {
         self.advance_frame::<REFERENCE>();
         #[cfg(test)]
@@ -749,10 +729,12 @@ impl Game {
         } else {
             0
         };
-        self.death_remaining = if waiting_for(NextNote) {
-            self.state.counter
+        self.death_notes = if waiting_for(NextNote) {
+            // The reference counter includes the note already sent to the host.
+            let remaining = usize::from(self.state.counter) - 1;
+            &assets::DEATH_NOTES[assets::DEATH_NOTES.len() - remaining..]
         } else {
-            0
+            &[]
         };
         self.attract_wait = if [ScoreWait, KeyWait, ScoreDemoWait, KeyDemoWait]
             .into_iter()
@@ -852,9 +834,9 @@ impl Game {
         let start = self.cycles;
         let playing = self.phase == Input;
         // Left Shift + F8/F9. Consume presses outside play too.
-        let shift = self.keys.contains(&0);
-        let skip = shift && self.keys.contains(&0x76);
-        let add_life = shift && self.keys.contains(&0x77);
+        let shift = self.key_down(FixedKey::Shift);
+        let skip = shift && self.key_down(FixedKey::F8);
+        let add_life = shift && self.key_down(FixedKey::F9);
         if playing && skip && !self.level_skip_held {
             self.used_shortcut[usize::from(self.state.player)] = true;
             self.phase = NextLevel;
@@ -1181,7 +1163,7 @@ impl Game {
                 return;
             }
             if used > MAX_STEP_CYCLES
-                || (used > FRAME_CYCLES && p == KeyboardRequest && self.keys.contains(&0x54))
+                || (used > FRAME_CYCLES && p == KeyboardRequest && self.key_down(FixedKey::Pause))
             {
                 return;
             }

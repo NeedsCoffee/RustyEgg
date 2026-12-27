@@ -69,9 +69,8 @@ struct PixelPosition {
     half: u8,
 }
 fn pixel_position(g: &mut Game, x: u8, y: u8) -> PixelPosition {
-    let y = usize::from(!y);
-    let column = usize::from(x / 2) * 8;
-    let offset = y / 8 * 640 + y % 8 + column;
+    let y = usize::from(u8::MAX - y);
+    let offset = super::mode2::offset(usize::from(x), y);
     g.cycles += 152;
     #[cfg(test)]
     {
@@ -80,7 +79,7 @@ fn pixel_position(g: &mut Game, x: u8, y: u8) -> PixelPosition {
         g.state.screen_ptr = (0x3000 + offset as u16).to_le_bytes();
         g.state.scanline = (y % 8) as u8;
         g.state.half_pixel = x % 2;
-        g.state.text_column = (column >> 8) as u8;
+        g.state.text_column = (super::mode2::column_offset(usize::from(x)) >> 8) as u8;
         g.c = false;
         g.a = g.nz(g.state.screen_ptr[1]);
     }

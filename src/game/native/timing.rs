@@ -105,3 +105,31 @@ pub(super) fn direction_probe(direction: Direction, accessible: bool) -> u64 {
 pub(super) fn countdown_digit(old: u8) -> u64 {
     106 + 6 * u64::from(old == 0)
 }
+
+pub(super) const PLAYER_SELECTION_POLLS: u16 = 25_600;
+
+pub(super) fn player_poll(remaining: u16) -> u64 {
+    if remaining.is_multiple_of(256) { 14 } else { 7 }
+}
+
+// Each group takes 255 short steps and one longer step. Stop at the first
+// completed step on or past the frame budget, including the final return.
+pub(super) const DELAY_STEPS: u64 = 65_536;
+const GROUP: u64 = 256;
+const STEP_COST: u64 = 5;
+const GROUP_COST: u64 = GROUP * STEP_COST + 4;
+
+fn delay_cost(steps: u64) -> u64 {
+    steps * STEP_COST + 4 * (steps / GROUP) + 5 * u64::from(steps == DELAY_STEPS)
+}
+
+pub(super) fn menu_delay(start: u64, budget: u64) -> (u64, u64) {
+    let spent = delay_cost(start);
+    let target = spent + budget.max(1);
+    let groups = (target - 1) / GROUP_COST;
+    let partial = (target - groups * GROUP_COST)
+        .div_ceil(STEP_COST)
+        .min(GROUP);
+    let end = (groups * GROUP + partial).min(DELAY_STEPS);
+    (end, delay_cost(end) - spent)
+}

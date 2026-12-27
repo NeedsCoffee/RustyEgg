@@ -157,8 +157,7 @@ pub(super) fn show_bindings(g: &mut Game) {
     g.cycles += 117;
 }
 pub(super) fn next_row(g: &mut Game, offset: usize) -> usize {
-    let band_end = offset % 8 == 7;
-    let next = offset + if band_end { 640 - 7 } else { 1 };
+    let (next, band_end) = crate::game::mode2::next_row(offset);
     g.cycles += if band_end { 40 } else { 23 };
     #[cfg(test)]
     {

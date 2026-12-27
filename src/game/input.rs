@@ -1,5 +1,21 @@
 use bytemuck::Zeroable;
 
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(super) enum FixedKey {
+    Shift = 0,
+    F8 = 0x76,
+    F9 = 0x77,
+    One = 0x30,
+    Two = 0x31,
+    Three = 0x11,
+    Four = 0x12,
+    Start = 0x51,
+    Redefine = 0x46,
+    Pause = 0x54,
+    Escape = 0x70,
+}
+
 #[repr(transparent)]
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 #[cfg_attr(test, derive(bytemuck::Pod))]

@@ -186,7 +186,7 @@ pub(super) struct GameState {
     pub(super) palette: [u8; 2],
     #[cfg(test)]
     trailing: [u8; 1158],
-    pub(super) screen: [u8; 20480],
+    pub(super) screen: [u8; super::mode2::SCREEN_BYTES],
     pub(super) keyboard: [u8; 128],
     #[cfg(test)]
     pub(super) unused: [u8; 32640],

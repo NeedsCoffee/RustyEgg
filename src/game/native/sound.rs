@@ -6,32 +6,26 @@ use super::Phase::{self, *};
 use super::requests::sound;
 
 pub(super) fn play_death_note(g: &mut Game, phase: Phase) -> Phase {
-    if phase == DeathSound {
+    let starting = phase == DeathSound;
+    if starting {
+        g.death_notes = &DEATH_NOTES;
         #[cfg(test)]
         {
             g.state.source = 0x2fb0u16.to_le_bytes();
             g.state.value = 0;
         }
-        g.death_remaining = DEATH_NOTES.len() as u8;
-        #[cfg(test)]
-        {
-            g.state.counter = g.death_remaining;
-        }
-        g.cycles += 19;
-    } else {
-        g.death_remaining -= 1;
-        #[cfg(test)]
-        {
-            g.state.counter = g.death_remaining;
-        }
-        if g.death_remaining == 0 {
-            #[cfg(test)]
-            g.nz(0);
-            return g.transition(LoseLife, 13);
-        }
-        g.cycles += 8;
     }
-    let [pitch, duration] = DEATH_NOTES[DEATH_NOTES.len() - usize::from(g.death_remaining)];
+    #[cfg(test)]
+    {
+        g.state.counter = g.death_notes.len() as u8;
+    }
+    let Some((&[pitch, duration], remaining)) = g.death_notes.split_first() else {
+        #[cfg(test)]
+        g.nz(0);
+        return g.transition(LoseLife, 13);
+    };
+    g.death_notes = remaining;
+    g.cycles += if starting { 19 } else { 8 };
     #[cfg(test)]
     {
         g.state.death_note[4] = pitch;

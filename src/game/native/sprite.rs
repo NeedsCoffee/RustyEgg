@@ -18,7 +18,7 @@ pub(super) fn xor_sprite(g: &mut Game, position: PixelPosition, image: &Sprite) 
                 let pixel = first + byte * 8 + bit;
                 let set = bits & (128 >> bit) != 0;
                 if set {
-                    let dst = base + pixel / 2 * 8;
+                    let dst = base + crate::game::mode2::column_offset(pixel);
                     let mask = g.state.colour.mask(pixel);
                     // A falling player can cross the end of video RAM before death.
                     // Off-screen pixels still cost cycles.

@@ -8,6 +8,7 @@ use super::players::random_byte;
 use super::requests::{FixedKey, await_host, poll_key, wait};
 use super::scores::{seed_scores, show_scores};
 use super::stages::{draw_level, draw_title, initialise_players, instructions, title_screen};
+use super::timing;
 
 // Boot, player selection and attract-mode screens. OS key scans may
 // yield to the host, so resume at the exact poll following each wait.
@@ -89,7 +90,7 @@ pub(super) fn choose_players(g: &mut Game) -> Phase {
 }
 
 pub(super) fn start_timeout(g: &mut Game) -> Phase {
-    g.player_polls = 25600;
+    g.player_polls = timing::PLAYER_SELECTION_POLLS;
     #[cfg(test)]
     {
         g.state.work[0] = 0;
@@ -129,11 +130,7 @@ pub(super) fn check_player_count(g: &mut Game, phase: Phase) -> Phase {
         return poll_key(g, key, next);
     }
     g.player_polls -= 1;
-    g.cycles += if g.player_polls.is_multiple_of(256) {
-        14
-    } else {
-        7
-    };
+    g.cycles += timing::player_poll(g.player_polls);
     #[cfg(test)]
     {
         g.state.work[0] = g.player_polls as u8;
@@ -328,38 +325,21 @@ fn wait_for_menu_input(g: &mut Game, screen: Phase, cycles: u64) -> Phase {
     MenuInput
 }
 
-// Each group takes 255 short steps and one longer step. Stop at the first
-// completed step on or past the frame budget, including the final return.
-const DELAY_STEPS: u64 = 65_536;
-const GROUP: u64 = 256;
-const STEP_COST: u64 = 5;
-const GROUP_COST: u64 = GROUP * STEP_COST + 4;
-
-fn delay_cost(steps: u64) -> u64 {
-    steps * STEP_COST + 4 * (steps / GROUP) + 5 * u64::from(steps == DELAY_STEPS)
-}
-
 pub(in crate::game) fn advance_delay(g: &mut Game, budget: u64) -> Phase {
-    let start = u64::from(g.menu_ticks);
-    let spent = delay_cost(start);
-    let target = spent + budget.max(1);
-    let groups = (target - 1) / GROUP_COST;
-    let partial = (target - groups * GROUP_COST)
-        .div_ceil(STEP_COST)
-        .min(GROUP);
-    let end = (groups * GROUP + partial).min(DELAY_STEPS);
-    g.cycles += delay_cost(end) - spent;
-    g.menu_ticks = end as u16;
+    let (end, cost) = timing::menu_delay(u64::from(g.menu_ticks), budget);
+    g.cycles += cost;
     #[cfg(test)]
     {
-        let remaining = DELAY_STEPS - end;
+        let remaining = timing::DELAY_STEPS - end;
         g.x = remaining as u8;
-        g.y = remaining.div_ceil(GROUP) as u8;
+        g.y = remaining.div_ceil(256) as u8;
         g.nz(if g.x == 0 { g.y } else { g.x });
     }
-    if end < DELAY_STEPS {
+    if end < timing::DELAY_STEPS {
+        g.menu_ticks = end as u16;
         return MenuDelay;
     }
+    g.menu_ticks = 0;
     let next = g.pending.menu.take().expect("menu wait");
     g.transition(next, 0)
 }
