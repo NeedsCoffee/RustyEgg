@@ -1,6 +1,6 @@
 // Compile the checked-in straight-line translation, keeping the original
 // addresses at every boundary observed by Game::step and the MOS hooks.
-use std::{fs, path::Path};
+use proc_macro::TokenStream;
 
 fn word(bytes: &mut Vec<u8>, value: u16) {
     bytes.extend(value.to_le_bytes());
@@ -26,13 +26,13 @@ fn encode(line: &str, bytes: &mut Vec<u8>) -> String {
         return format!("let target=read_word(&mut pc);{branch}");
     }
     let (_, body) = line.split_once(';').expect("instruction cycle count");
-    if let Some((_, address)) = body.split_once("g.m[") {
+    if let Some((_, address)) = body.split_once("g.state[") {
         let (prefix, address) = if let Some(s) = address.strip_prefix("g.ptr(") {
             ("g.ptr(", s)
         } else if let Some(s) = address.strip_prefix('(') {
-            ("g.m[(", s)
+            ("g.state[(", s)
         } else {
-            ("g.m[", address)
+            ("g.state[", address)
         };
         let end = address.find(|c: char| !c.is_ascii_digit()).unwrap();
         let literal = &address[..end];
@@ -69,9 +69,9 @@ fn encode(line: &str, bytes: &mut Vec<u8>) -> String {
     op
 }
 
-pub fn compile(out: &Path) {
-    println!("cargo:rerun-if-changed=src/logic.rs");
-    let source = fs::read_to_string("src/logic.rs").unwrap();
+#[proc_macro]
+pub fn interpreter(_: TokenStream) -> TokenStream {
+    let source = include_str!("../../src/logic.rs");
     let mut blocks = Vec::new();
     let mut code = Vec::new();
     let mut ops = Vec::new();
@@ -116,7 +116,7 @@ pub fn compile(out: &Path) {
         code[offset] = u8::try_from(id).unwrap();
     }
     assert!(blocks.windows(2).all(|w| w[0].0 < w[1].0));
-    fs::write(out.join("program.bin"), &code).unwrap();
+
     // Address increments and instruction lengths fit in a byte. A zero
     // length skips a gap or a directly compiled block without mapping it.
     let mut spans = Vec::new();
@@ -148,7 +148,7 @@ pub fn compile(out: &Path) {
 #[allow(unused_parens,clippy::all)]
 fn interpret(g:&mut Game,block:u16)->u16 {
     let mut pc=program_offset(block);
-    let code=include_bytes!(concat!(env!("OUT_DIR"),"/program.bin"));
+    let code=PROGRAM;
     let read_byte=|pc:&mut usize|{let b=code[*pc];*pc+=1;b};
     let read_word=|pc:&mut usize|u16::from_le_bytes([read_byte(pc),read_byte(pc)]);
     loop {match read_byte(&mut pc) {
@@ -158,5 +158,6 @@ fn interpret(g:&mut Game,block:u16)->u16 {
         dispatch.push_str(&format!("{i}=>{{{op}}},\n"));
     }
     dispatch.push_str("_=>unreachable!(),}}}");
-    fs::write(out.join("dispatch.rs"), dispatch).unwrap();
+    dispatch.push_str(&format!("static PROGRAM:&[u8]=&{code:?};"));
+    dispatch.parse().unwrap()
 }

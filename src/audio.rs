@@ -1,20 +1,79 @@
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use rustyegg::game::Note;
 use std::collections::VecDeque;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use std::sync::mpsc::{self, Sender};
+
+#[derive(Clone, Copy, Default)]
+enum Stage {
+    #[default]
+    Attack,
+    Decay,
+    Sustain,
+    Release,
+}
+
+struct Envelope {
+    deltas: [i8; 4],
+    targets: [i32; 2],
+}
+
+impl Envelope {
+    // BBC ENVELOPE records end with four signed increments and two biased targets.
+    fn load(number: usize) -> Self {
+        let records = include_bytes!("../assets/envelopes.bin")
+            .as_chunks::<14>()
+            .0;
+        let [
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            attack,
+            decay,
+            sustain,
+            release,
+            peak,
+            hold,
+        ] = records[number - 1];
+        Self {
+            deltas: [attack, decay, sustain, release].map(|v| v as i8),
+            targets: [peak, hold].map(|v| i32::from(v) + 1),
+        }
+    }
+
+    fn advance(&self, stage: &mut Stage, volume: &mut i32) {
+        let delta = i32::from(self.deltas[*stage as usize]);
+        *volume = (*volume + delta).clamp(0, 127);
+        let (target, next) = match stage {
+            Stage::Attack => (self.targets[0], Stage::Decay),
+            Stage::Decay => (self.targets[1], Stage::Sustain),
+            Stage::Sustain | Stage::Release => return,
+        };
+        if (delta > 0 && *volume >= target) || (delta < 0 && *volume <= target) {
+            *volume = target;
+            *stage = next;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Voice {
-    queue: VecDeque<[u8; 8]>,
+    queue: VecDeque<Note>,
     divider: u32,
     remaining: u32,
     envelope: usize,
-    stage: usize,
+    stage: Stage,
     volume: i32,
 }
 impl Voice {
-    fn enqueue(&mut self, note: [u8; 8]) {
-        if note[0] & 16 != 0 {
+    fn enqueue(&mut self, note: Note) {
+        if note.flushes_queue() {
             self.queue.clear();
             self.remaining = 0;
             self.volume = 0;
@@ -24,39 +83,27 @@ impl Voice {
     fn service(&mut self, noise: bool) {
         if self.remaining == 0 {
             if let Some(note) = self.queue.pop_front() {
-                self.remaining = 5 * note[6] as u32 - u32::from(note[0] & 16 != 0);
+                self.remaining = 5 * u32::from(note.duration) - u32::from(note.flushes_queue());
 
-                self.stage = 0;
-                self.envelope = note[2] as usize;
+                self.stage = Stage::Attack;
+                self.envelope = usize::from(note.envelope);
                 self.volume = 1;
 
                 self.divider = if noise {
-                    u32::from(note[4] & 7)
+                    u32::from(note.pitch & 7)
                 } else {
                     let bytes = include_bytes!("../assets/divisors.bin");
-                    let offset = note[4] as usize * 2;
+                    let offset = note.pitch as usize * 2;
                     u16::from_le_bytes([bytes[offset], bytes[offset + 1]]) as u32
                 };
             } else if self.volume == 0 {
                 return;
             }
         }
-        {
-            let env = &include_bytes!("../assets/envelopes.bin")[(self.envelope - 1) * 14..];
-            if self.remaining == 0 {
-                self.stage = 3;
-            }
-            let delta = env[8 + self.stage] as i8 as i32;
-            self.volume = (self.volume + delta).clamp(0, 127);
-            if self.stage < 2 {
-                // MOS &080B stores amplitude biased by -64. AL=126 peaks at +63.
-                let target = i32::from(env[12 + self.stage]) + 1;
-                if (delta > 0 && self.volume >= target) || (delta < 0 && self.volume <= target) {
-                    self.volume = target;
-                    self.stage += 1;
-                }
-            }
+        if self.remaining == 0 {
+            self.stage = Stage::Release;
         }
+        Envelope::load(self.envelope).advance(&mut self.stage, &mut self.volume);
         self.remaining = self.remaining.saturating_sub(1);
     }
 }
@@ -83,8 +130,8 @@ impl Synth {
             last_pitch_change: None,
         }
     }
-    fn enqueue(&mut self, note: [u8; 8]) {
-        self.voices[3 - (note[0] & 3) as usize].enqueue(note);
+    fn enqueue(&mut self, note: Note) {
+        self.voices[note.voice()].enqueue(note);
     }
     fn service(&mut self) {
         // Sample offsets from the 100 Hz IRQ. Starting notes incurs
@@ -136,11 +183,10 @@ impl Synth {
         }
     }
     fn apply_events(&mut self) {
-        if self.clock.is_multiple_of(5000) {
+        if self.clock.is_multiple_of(SERVICE) {
             self.service();
         }
-        while self.pending.front().is_some_and(|e| e.0 <= self.clock) {
-            let write = self.pending.pop_front().unwrap();
+        while let Some(write) = self.pending.pop_front_if(|e| e.0 <= self.clock) {
             #[cfg(test)]
             self.emitted.push(write);
             self.chip.write(write.1);
@@ -150,7 +196,7 @@ impl Synth {
 pub enum Command {
     SkipIntro,
     Begin,
-    Sound(u64, [u8; 8]),
+    Sound(u64, Note),
 }
 
 // The service routine samples its queues once per centisecond. Input times
@@ -162,7 +208,7 @@ fn service_time(ms: u64) -> u64 {
 
 struct Output {
     synth: Synth,
-    queue: VecDeque<(u64, [u8; 8])>,
+    queue: VecDeque<(u64, Note)>,
     next_event: u64,
     phase: u32,
     rate: u32,
@@ -177,15 +223,15 @@ impl Output {
             rate,
         }
     }
-    fn schedule(&mut self, time: u64, note: [u8; 8]) {
+    fn schedule(&mut self, time: u64, note: Note) {
         let due = service_time(time);
         self.next_event = self.next_event.min(due);
         self.queue.push_back((due, note));
     }
     fn process_events(&mut self) {
         let clock = self.synth.clock;
-        while self.queue.front().is_some_and(|v| v.0 <= clock) {
-            self.synth.enqueue(self.queue.pop_front().unwrap().1);
+        while let Some((_, note)) = self.queue.pop_front_if(|v| v.0 <= clock) {
+            self.synth.enqueue(note);
         }
         self.synth.apply_events();
         // Note deadlines always fall on service boundaries. Only pending
@@ -357,7 +403,7 @@ fn mos_timing() {
         let fields: Vec<_> = row.split(',').collect();
         let end = fields[2].parse::<u64>().unwrap();
         while synth.clock < end + 1600 {
-            if synth.clock.is_multiple_of(5000) {
+            if synth.clock.is_multiple_of(SERVICE) {
                 synth.service();
                 events.extend(synth.pending.iter().map(|(t, b)| (t - 1600, *b)));
                 while let Some((_, b)) = synth.pending.pop_front() {
@@ -367,11 +413,16 @@ fn mos_timing() {
             synth.clock += 1;
         }
         if fields[0] == "sound" {
-            synth.enqueue(
+            let [channel, _, envelope, _, pitch, _, duration, _] =
                 include_bytes!("../tests/fixtures/sounds.bin")
                     .as_chunks::<8>()
-                    .0[fields[3].parse::<usize>().unwrap()],
-            );
+                    .0[fields[3].parse::<usize>().unwrap()];
+            synth.enqueue(Note {
+                channel,
+                envelope,
+                pitch,
+                duration,
+            });
         }
         if fields[0] == "write" {
             expected.push((end, fields[3].parse::<u8>().unwrap()));
@@ -444,9 +495,9 @@ fn check_native(alternate: bool) {
         }
         let last_tick = game.ticks;
         game.step();
-        for (note, offset) in game.sounds.drain(..).zip(&game.sound_offsets) {
-            scheduled.push((time + u64::from(*offset), note));
-            output.schedule(time + u64::from(*offset), note);
+        for event in game.sounds.drain(..) {
+            scheduled.push((time + u64::from(event.offset_ms), event.note));
+            output.schedule(time + u64::from(event.offset_ms), event.note);
         }
         time += u64::from(game.step_ms);
         if game.ticks > last_tick {
@@ -455,7 +506,7 @@ fn check_native(alternate: bool) {
             if alternate {
                 let start = tick * 21584 + 1104;
                 assert!(
-                    game.m[0x3000..0x8000] == frames[start..start + 20480],
+                    game.screen()[..] == frames[start..start + 20480],
                     "screen at {tick}"
                 );
             }

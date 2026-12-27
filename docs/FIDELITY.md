@@ -116,17 +116,55 @@ Addresses use BBC hexadecimal notation. For instance, search for `0x29dd=>` in t
 ## Native gameplay
 
 The [native engine](../src/game/native.rs) covers the 676 blocks in the
-original translation. It calls synchronous routines directly. The outer
-scheduler retains BBC addresses for continuations, including keyboard
-polls, audio queue waits and the end of a frame. Synchronous calls mirror the
-return bytes in RAM for replays. Arithmetic uses Rust byte operations.
-Branches test the values directly. Only tests retain the negative and zero
-flags. Carry remains significant for the original random sequence.
+original translation. It uses [named phases](../src/game/phase.rs)
+and explicit destinations for keyboard polls, audio queue waits and
+frame boundaries. Only the differential tests keep a return stack, map
+phases to BBC program addresses and track registers and processor flags. The
+random sequence depends on bit six of the feedback sum. The incoming
+carry changes the accumulator snapshot but cannot reach that bit.
 
-[Sprite drawing](../src/game/sprite.rs) walks the bitmap directly, accounting
-for page crossings and the interleaved pixels of Mode 2. [Player state](../src/game/players.rs)
-uses 64-byte records. [Movement](../src/game/movement.rs) resumes after
-egg and grain sounds at separate continuations.
+The [menu delay](../src/game/native/menu.rs) computes the first completed
+step at the frame budget, including the longer step every 256 iterations
+and the final return. A differential test checks this against individual
+steps. [Control scans](../src/game/native/controls.rs) retain their index
+across host frames, so a key change between polls affects only later keys.
+The [timing calculations](../src/game/native/timing.rs) account for variable
+costs such as scanning possible hen directions and comparing score digits.
+
+The [typed game state](../src/game/state.rs) holds players, actors, tiles,
+a Mode 2 framebuffer and keyboard bindings. The production build has no
+BBC RAM image or byte-indexed game state. [Layouts, sprites and captions](../src/game/assets.rs)
+are independent assets. Each sound event keeps the note and its offset in
+milliseconds together. The replay test serialises the offsets first and the
+notes second to preserve the original fingerprint.
+
+The [actor schedule](../src/game/schedule.rs) advances one slot per update.
+Even an empty hen slot consumes its turn. The [countdown](../src/game/native/countdown.rs)
+erases and redraws changed digits from right to left to preserve XOR drawing
+and timing. Only regression builds add padding and a byte view for comparison
+with the interpreter. The host uses `Game::screen`, `Game::key_character`
+and `Game::binding` in place of raw offsets.
+
+[Sprite drawing](../src/game/native/sprite.rs) combines packed bitmap rows with
+the two interleaved pixels of Mode 2. Cycle charges and asset-specific
+read costs preserve the original frame pacing and audio offsets.
+[Player records](../src/game/player.rs) retain each player's lives,
+level, score, bonus and collected items. The active turn keeps its own score
+and bonus until the game saves the turn. [Ranking entries](../src/game/ranking.rs) preserve the eight
+decimal digits and eight name bytes used by existing score files.
+
+The shared random generator advances once per draw, including rejected hen
+directions. Changing that order can affect later movement and demo levels.
+[Movement](../src/game/native/movement.rs) resumes
+after egg and grain sounds at separate continuations.
+
+The [production integration test](../tests/production_route.rs) uses the
+normal library without interpreter instrumentation. Its reference is a
+pre-conversion replay of 11,862 host steps across 11,134 ticks. The FNV-1a
+checksum covers each tick number, step duration, sound offset count,
+offsets, new sound commands and complete framebuffer, including menu
+and wait steps. The original 243,113,450-byte recording had SHA-256
+`f1edbd2cc43620ba653f5da82f305fc793a68874e053bf2d7db6f3d5f84c9d0d`.
 
 In test builds each step runs against a copy of its input state through
 the compact interpreter. The comparison includes all RAM, the VDU state,
@@ -201,9 +239,9 @@ same RAM hash. Process CPU time as a percentage of one logical core was
 1.30% and 1.43%. The spread prevents a reliable conclusion about a change
 in whole-application CPU usage.
 
-## Gameplay bytecode
+## Regression interpreter
 
-[The build-time compiler](../bytecode.rs) reads the straight-line Rust
+[The test-only compiler](../tests/oracle/bytecode.rs) reads the straight-line Rust
 translation in [logic.rs](../src/logic.rs). Its input is the translator's
 one-instruction-per-line format. Each distinct operation has a one-byte
 opcode followed by its operands. Words are little endian. Cycle charges,
@@ -216,7 +254,7 @@ the 26,817,605 dispatches on the recorded route. The compiler copies those
 four match arms verbatim into the shared Rust dispatcher. Each still returns
 to the game loop separately so cycle limits apply at the same boundaries.
 The other 672 blocks use a 7,570-byte instruction stream, down from 7,638
-bytes in 1.1.0. Compiled code for the four blocks adds to executable size.
+bytes in 1.1.0. Only the test executable contains these blocks.
 
 A shared lookup table expands pairs of one-byte address increments and
 block lengths on first use. A zero length advances the address without

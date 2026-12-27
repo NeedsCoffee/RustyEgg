@@ -1,4 +1,3 @@
-mod bytecode;
 use std::{env, fs, path::PathBuf};
 
 // Evaluate BASIC lines 120-270 once. Store vertices, not rasterised triangles.
@@ -35,33 +34,7 @@ fn main() {
         println!("cargo:rustc-cfg=native_windows");
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    bytecode::compile(&out);
     fs::write(out.join("logo.bin"), logo_vertices()).unwrap();
-    // Only initialised BBC address ranges need storage. The rest of RAM starts at zero.
-    println!("cargo:rerun-if-changed=assets/data.bin");
-    let image = fs::read("assets/data.bin").unwrap();
-    let mut output = String::new();
-    let mut start = 0;
-    while start < image.len() {
-        if image[start] == 0 {
-            start += 1;
-            continue;
-        }
-        let end = image[start..]
-            .windows(32)
-            .position(|w| w == [0; 32])
-            .map_or(image.len(), |i| start + i);
-        output.push_str(&format!(
-            "ram[{start}..{end}].copy_from_slice(&{:?});\n",
-            &image[start..end]
-        ));
-        start = end;
-    }
-    fs::write(
-        out.join("memory.rs"),
-        format!("fn initialise(ram:&mut [u8]){{{output}}}"),
-    )
-    .unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

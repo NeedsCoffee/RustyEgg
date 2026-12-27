@@ -1,43 +1,84 @@
-include!(concat!(env!("OUT_DIR"), "/memory.rs"));
-
 #[test]
-fn initial_ram_matches_source() {
-    let mut ram = [0; 0x3000];
-    initialise(&mut ram);
-    assert!(ram == *include_bytes!("../assets/data.bin"));
+fn native_assets_match_source() {
+    let image = include_bytes!("../assets/data.bin");
+    for (i, layout) in assets::LAYOUTS.iter().enumerate() {
+        let entry = 3264 + i * 2;
+        let start = usize::from(layout.address);
+        assert_eq!(layout.address.to_le_bytes(), image[entry..entry + 2]);
+        let bytes = layout.original_bytes();
+        assert_eq!(bytes, &image[start..start + bytes.len()]);
+    }
+    for (i, sprite) in assets::SPRITES.iter().enumerate() {
+        let entry = 0x1100 + (i + 1) * 4;
+        let start = usize::from(sprite.address);
+        assert_eq!(sprite.address.to_le_bytes(), image[entry + 2..entry + 4]);
+        assert_eq!(sprite.stride * 8, usize::from(image[entry]));
+        assert_eq!(
+            sprite.rows.len(),
+            sprite.stride * usize::from(image[entry + 1])
+        );
+        assert_eq!(sprite.rows, &image[start..start + sprite.rows.len()]);
+    }
+    let game = Game::boot();
+    assert_eq!(&game.state[0xc98..0xcb0], &image[0xc98..0xcb0]);
+    assert_eq!(assets::DEATH_NOTES.as_flattened(), &image[0x2fb1..0x2fd1]);
+    assert_eq!(assets::PALETTE, image[11133..11149]);
 }
 
-pub type HighScores = [u8; 160];
+pub use ranking::{Ranking, Score};
+pub type HighScores = [Ranking; 10];
 
 #[derive(Clone)]
 #[cfg_attr(test, derive(PartialEq))]
-// Keep the frequently accessed frame state within short addressing range.
-#[repr(C)]
 pub struct Game {
     desktop_keyboard: bool,
+    level_skip_held: bool,
+    add_life_held: bool,
+    used_shortcut: [bool; 4],
     cycles: u64,
     presentation: u64,
     pub step_ms: u16,
-    pub sound_offsets: Vec<u16>,
     first_update: bool,
     irq_delay_ms: u16,
     bonus_remainder: u64,
     movement_audio: bool,
     bonus_audio: bool,
-    pub m: Box<[u8; 65536]>,
+    state: Box<GameState>,
+    #[cfg(test)]
     a: u8,
+    #[cfg(test)]
     x: u8,
+    #[cfg(test)]
     y: u8,
+    pending: phase::Pending,
+    #[cfg(test)]
+    continuations: Vec<Phase>,
+    #[cfg(test)]
     sp: u8,
+    #[cfg(test)]
     c: bool,
     #[cfg(test)]
     z: bool,
     #[cfg(test)]
     n: bool,
-    block: u16,
+    phase: Phase,
+    request: Request,
+    key_pressed: bool,
+    scanned_key: Option<u8>,
+    name_rank: u8,
+    death_notes: &'static [[u8; 2]],
+    player_polls: u16,
+    attract_wait: u8,
+    #[cfg(test)]
+    candidate: u8,
+    #[cfg(test)]
+    conflicts: [u8; 2],
+    #[cfg(test)]
+    binding_index: u8,
+    menu_ticks: u16,
     pub keys: Vec<u8>,
     tone_queue: std::collections::VecDeque<u16>,
-    pub sounds: Vec<[u8; 8]>,
+    pub sounds: Vec<SoundEvent>,
     vdu: Vec<u8>,
     cursor: (usize, usize),
     ink: u8,
@@ -54,10 +95,92 @@ pub struct Game {
     prompt_wait: u8,
     pub ticks: usize,
 }
+mod actors;
+mod assets;
+mod board;
+mod hen;
+mod input;
+mod mode2;
 mod native;
+mod phase;
+mod player;
+mod ranking;
+mod rng;
+mod schedule;
+mod state;
+use input::FixedKey;
+use phase::Phase::{self, *};
+use state::GameState;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundEvent {
+    pub offset_ms: u16,
+    pub note: Note,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub channel: u8,
+    pub envelope: u8,
+    pub pitch: u8,
+    pub duration: u8,
+}
+impl Note {
+    // BBC SOUND combines the channel number and queue policy in one byte.
+    const CHANNEL_MASK: u8 = 0b11;
+    const FLUSH_QUEUE: u8 = 1 << 4;
+    const QUEUED_TONE: u8 = 3;
+    const IMMEDIATE_TONE: u8 = Self::QUEUED_TONE | Self::FLUSH_QUEUE;
+    const IMMEDIATE_NOISE: u8 = Self::FLUSH_QUEUE;
+
+    pub fn voice(self) -> usize {
+        3 - usize::from(self.channel & Self::CHANNEL_MASK)
+    }
+    pub fn flushes_queue(self) -> bool {
+        self.channel & Self::FLUSH_QUEUE != 0
+    }
+
+    pub fn command(self) -> [u8; 8] {
+        [
+            self.channel,
+            0,
+            self.envelope,
+            0,
+            self.pitch,
+            0,
+            self.duration,
+            0,
+        ]
+    }
+    #[cfg(test)]
+    fn from_command(bytes: &[u8]) -> Self {
+        let note = Self {
+            channel: bytes[0],
+            envelope: bytes[2],
+            pitch: bytes[4],
+            duration: bytes[6],
+        };
+        assert_eq!(bytes, note.command());
+        note
+    }
+}
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+enum Request {
+    #[default]
+    None,
+    DelayFor(u8),
+    Key(u8),
+    Modifier(u8),
+    FirstKey,
+    KeyTable,
+    #[cfg(test)]
+    Clock,
+    Sound(Note),
+    Name,
+}
 
 #[cfg(test)]
-include!(concat!(env!("OUT_DIR"), "/dispatch.rs"));
+rustyegg_oracle::interpreter!();
 
 // Expand the address increments and block lengths once at startup
 // so that each branch and MOS return needs a single indexed lookup.
@@ -99,11 +222,11 @@ fn compact_blocks_match_original() {
     assert_eq!(BLOCKS.len(), 676);
     for flags in 0..8 {
         let mut state = Game::boot();
-        for byte in state.m.iter_mut() {
+        for byte in state.state.iter_mut() {
             *byte = next();
         }
         // Keep indirect addresses and stacked return addresses in range.
-        for byte in &mut state.m[..0x300] {
+        for byte in &mut state.state[..0x300] {
             *byte = (*byte).min(254);
         }
         state.c = flags & 1 != 0;
@@ -125,7 +248,7 @@ fn compact_blocks_match_original() {
                 "block {block:04x}, flags {flags}"
             );
             assert!(
-                actual.m == expected.m,
+                actual.state == expected.state,
                 "RAM after block {block:04x}, flags {flags}"
             );
         }
@@ -139,35 +262,102 @@ impl Game {
             ..Self::boot()
         }
     }
+    pub fn set_player_lives(&mut self, lives: u8) {
+        *self.state.active_lives_mut() = lives;
+    }
+
+    pub fn set_player_score(&mut self, score: Score) {
+        assert!(score.digits.iter().all(|&digit| digit < 10));
+        self.state.score = score;
+    }
+
+    pub fn kill_player(&mut self) {
+        self.state.record_death();
+    }
+
+    pub fn rankings(&self) -> &HighScores {
+        &self.state.rankings
+    }
+
+    pub fn screen(&self) -> &[u8; 20480] {
+        &self.state.screen
+    }
+    pub fn key_character(&self, code: u8) -> u8 {
+        self.state
+            .keyboard
+            .get(usize::from(code))
+            .copied()
+            .unwrap_or_default()
+    }
+    pub fn binding(&self, index: usize) -> u8 {
+        self.state.bindings.key(index)
+    }
     pub fn boot() -> Self {
-        let mut m = vec![0; 65536].into_boxed_slice();
-        initialise(&mut m);
-        m[0x4b] = 8;
-        // BASIC leaves these bytes at &29AB. A hen-free round skips their initialisation.
-        m[0x400..0x402].copy_from_slice(&[10, 9]);
-        m[0x8000..0x8080].copy_from_slice(include_bytes!("../assets/keys.bin"));
+        let mut state = bytemuck::allocation::zeroed_box::<GameState>();
+        #[cfg(test)]
+        state[..0x3000].copy_from_slice(include_bytes!("../assets/data.bin"));
+        #[cfg(not(test))]
+        {
+            state.bindings = [u8::MAX; 5].into();
+        }
+        state.drift = 8;
+        // A hen-free round retains the initial horizontal positions.
+        for (index, x) in [10, 9].into_iter().enumerate() {
+            state.set_hen(
+                index,
+                hen::Hen {
+                    x,
+                    ..state.hen(index)
+                },
+            );
+        }
+        state.keyboard = *include_bytes!("../assets/keys.bin");
         Self {
             desktop_keyboard: false,
+            level_skip_held: false,
+            add_life_held: false,
+            used_shortcut: [false; 4],
             cycles: 0,
             presentation: 0,
             step_ms: 30,
-            sound_offsets: vec![],
             first_update: true,
             irq_delay_ms: 0,
             bonus_remainder: 0,
             movement_audio: false,
             bonus_audio: false,
-            m: m.try_into().unwrap(),
+            state,
+            #[cfg(test)]
             a: 1,
+            #[cfg(test)]
             x: 255,
+            #[cfg(test)]
             y: 8,
+            pending: phase::Pending::default(),
+            #[cfg(test)]
+            continuations: Vec::new(),
+            #[cfg(test)]
             sp: 255,
+            #[cfg(test)]
             c: false,
             #[cfg(test)]
             z: false,
             #[cfg(test)]
             n: false,
-            block: 0x29ab,
+            phase: Boot,
+            request: Request::None,
+            key_pressed: false,
+            scanned_key: None,
+            name_rank: 0,
+            death_notes: &[],
+            player_polls: 0,
+            attract_wait: 0,
+            #[cfg(test)]
+            candidate: 0,
+            #[cfg(test)]
+            conflicts: [0; 2],
+            #[cfg(test)]
+            binding_index: 0,
+            menu_ticks: 0,
             keys: vec![],
             tone_queue: Default::default(),
             sounds: vec![],
@@ -192,16 +382,16 @@ impl Game {
         self.initial_keys = Some(keys);
     }
     pub fn take_completed_keys(&mut self) -> Option<[u8; 5]> {
-        std::mem::take(&mut self.keys_changed).then(|| std::array::from_fn(|i| !self.m[0x61 + i]))
+        std::mem::take(&mut self.keys_changed).then(|| self.state.bindings.keys())
     }
     pub fn restore_scores_on_boot(&mut self, scores: HighScores) {
         self.initial_scores = Some(scores);
     }
     pub fn take_completed_scores(&mut self) -> Option<&HighScores> {
-        std::mem::take(&mut self.scores_changed).then(|| self.m[0x430..0x4d0].try_into().unwrap())
+        std::mem::take(&mut self.scores_changed).then_some(&self.state.rankings)
     }
     pub fn entering_name(&self) -> bool {
-        self.block == 0xfff1 && self.a == 0
+        matches!(self.request, Request::Name)
     }
     pub fn echo_name(&mut self, text: &str) {
         let cursor = self.cursor;
@@ -210,15 +400,15 @@ impl Game {
         }
         self.cursor = cursor;
     }
+    #[cfg(test)]
     fn nz(&mut self, v: u8) -> u8 {
-        // The native branches test values directly. Only the differential
-        // tests need to retain the BBC status bits at return boundaries.
-        #[cfg(test)]
-        {
-            self.n = v >= 128;
-            self.z = v == 0;
-        }
+        self.n = v >= 128;
+        self.z = v == 0;
         v
+    }
+    #[cfg(test)]
+    fn store(&mut self, address: usize, value: u8) {
+        self.state[address] = value;
     }
     #[cfg(test)]
     fn compare(&mut self, a: u8, b: u8) {
@@ -237,30 +427,93 @@ impl Game {
         self.c = if right { v & 1 != 0 } else { v >= 128 };
         self.nz(if right { v >> 1 } else { v << 1 | carry as u8 })
     }
+    #[cfg(test)]
     fn ptr(&self, i: usize) -> usize {
-        self.m[i] as usize + 256 * self.m[i + 1] as usize
+        self.state[i] as usize + 256 * self.state[i + 1] as usize
     }
+    #[cfg(test)]
+    fn trace_call(&mut self, next: Phase) {
+        self.continuations.push(next);
+        self.call(next.address() - 1);
+    }
+
+    fn transition(&mut self, next: Phase, cycles: u64) -> Phase {
+        self.cycles += cycles;
+        #[cfg(test)]
+        {
+            let expected = self.continuations.pop().unwrap();
+            assert_eq!(self.resume(), expected.address());
+            if expected == TestReturn {
+                assert_eq!(next, PlayFootstep);
+                return expected;
+            }
+            assert_eq!(next, expected);
+        }
+        next
+    }
+
+    fn after_request<const REFERENCE: bool>(&mut self) -> Phase {
+        #[cfg(test)]
+        if REFERENCE {
+            return Phase::from_address(self.resume());
+        }
+        let next = self
+            .pending
+            .host
+            .take()
+            .expect("missing host response phase");
+        self.transition(next, 0)
+    }
+
+    fn exit_attract_mode(&mut self) {
+        self.pending.menu = None;
+        #[cfg(test)]
+        {
+            debug_assert_eq!(self.continuations.first(), Some(&Phase::ChoosePlayers));
+            self.continuations.truncate(1);
+            self.x = self.nz(self.state.menu_depth);
+            self.sp = self.x;
+        }
+    }
+
+    // Decode the independent interpreter's stack for full-state comparison.
+    #[cfg(test)]
+    fn restore_continuations(&mut self) {
+        self.continuations.clear();
+        self.pending = phase::Pending::default();
+        for pair in self.state[257 + usize::from(self.sp)..512].rchunks_exact(2) {
+            let next = Phase::from_address(u16::from_le_bytes([pair[0], pair[1]]) + 1);
+            self.pending.restore_destination(next);
+            self.continuations.push(next);
+        }
+    }
+
+    #[cfg(test)]
     fn push(&mut self, b: u8) {
-        self.m[256 + self.sp as usize] = b;
+        self.state[256 + self.sp as usize] = b;
         self.sp = self.sp.wrapping_sub(1);
     }
+    #[cfg(test)]
     fn pop(&mut self) -> u8 {
         self.sp = self.sp.wrapping_add(1);
-        self.m[256 + self.sp as usize]
+        self.state[256 + self.sp as usize]
     }
     // Preserve the stack bytes visible in the BBC RAM snapshot. Synchronous
     // calls return through Rust and never consult the saved address.
-    #[inline(never)]
-    fn invoke(&mut self, address: u16, routine: fn(&mut Self)) {
+    #[cfg(test)]
+    fn invoke<T>(&mut self, address: u16, routine: impl FnOnce(&mut Self) -> T) -> T {
         self.call(address);
-        routine(self);
+        let output = routine(self);
         self.sp = self.sp.wrapping_add(2);
+        output
     }
     #[inline(never)]
+    #[cfg(test)]
     fn call(&mut self, v: u16) {
         self.push((v >> 8) as u8);
         self.push(v as u8);
     }
+    #[cfg(test)]
     fn resume(&mut self) -> u16 {
         let lo = self.pop();
         u16::from_le_bytes([lo, self.pop()]) + 1
@@ -280,15 +533,15 @@ impl Game {
         if v.len() < len {
             return;
         }
+        let coord = |i: usize| usize::from(u16::from_le_bytes([v[i], v[i + 1]]));
         match v[0] {
             22 | 26 => {
                 self.bounds = (0, 0, 159, 255);
                 if v[0] == 22 {
-                    self.m[0x3000..0x8000].fill(0);
+                    self.state.screen.fill(0);
                 }
             }
             24 => {
-                let coord = |i| u16::from_le_bytes([v[i], v[i + 1]]) as usize;
                 self.bounds = (
                     coord(1) / 8,
                     255 - coord(7) / 4,
@@ -296,43 +549,13 @@ impl Game {
                     255 - coord(3) / 4,
                 );
             }
-            16 => {
-                let (left, top, right, bottom) = self.bounds;
-                for y in top..=bottom {
-                    let base = 0x3000 + y / 8 * 640 + y % 8;
-                    for x in left / 2..=right / 2 {
-                        self.m[base + x * 8] = 0;
-                    }
-                }
-            }
+            16 => mode2::clear_window(&mut self.state.screen, self.bounds),
             18 => self.ink = v[2],
-            25 => {
-                self.cursor = (
-                    (v[2] as usize + 256 * v[3] as usize) / 8,
-                    255 - (v[4] as usize + 256 * v[5] as usize) / 4,
-                )
-            }
+            25 => self.cursor = (coord(2) / 8, 255 - coord(4) / 4),
             13 => self.cursor.0 = 0,
             10 => self.cursor.1 += 8,
             32..=127 => {
-                let font = include_bytes!("../assets/font.bin");
-                let (x, y) = self.cursor;
-                for r in 0..8 {
-                    for k in 0..8 {
-                        if x + k >= 160 || y + r >= 256 {
-                            continue;
-                        }
-                        let offset = 0x3000 + (y + r) / 8 * 640 + (x + k) / 2 * 8 + (y + r) % 8;
-                        let mask = 0xaa >> ((x + k) % 2);
-                        let mut ink = 0;
-                        if font[(b as usize - 32) * 8 + r] & (128 >> k) != 0 {
-                            for i in 0..4 {
-                                ink |= ((self.ink >> i) & 1) << (2 * i + 1);
-                            }
-                        }
-                        self.m[offset] = (self.m[offset] & !mask) | (ink >> ((x + k) % 2));
-                    }
-                }
+                mode2::draw_character(&mut self.state.screen, self.cursor, b, self.ink);
                 self.cursor.0 += 8;
             }
             _ => {}
@@ -340,20 +563,36 @@ impl Game {
         self.vdu.clear();
     }
 
+    #[cfg(test)]
     fn display_byte(&mut self) {
+        self.output_byte(self.a);
+    }
+
+    fn emit(&mut self, #[cfg(test)] call: u16, byte: u8) {
+        #[cfg(test)]
+        {
+            self.a = byte;
+        }
+        #[cfg(test)]
+        self.invoke(call, |g| g.output_byte(byte));
+        #[cfg(not(test))]
+        self.output_byte(byte);
+    }
+
+    fn output_byte(&mut self, byte: u8) {
         if self.vdu.is_empty() && self.ticks > 0 {
-            self.presentation += match self.a {
+            self.presentation += match byte {
                 16 => 1180000,
                 32..=127 => 10400,
                 _ => 194,
             };
         }
-        self.write(self.a);
+        self.write(byte);
     }
-    fn run_phase<const REFERENCE: bool>(&mut self, phase: u16) -> u16 {
+    fn run_phase<const REFERENCE: bool>(&mut self, phase: Phase) -> Phase {
         #[cfg(test)]
         if REFERENCE {
-            return advance(self, phase);
+            return Phase::from_address(advance(self, phase.address()));
         }
         native::run(self, phase)
     }
@@ -367,7 +606,7 @@ impl Game {
             reference.step_inner::<true>();
             let state = |g: &Game| {
                 (
-                    g.block,
+                    g.phase,
                     g.a,
                     g.x,
                     g.y,
@@ -388,18 +627,55 @@ impl Game {
                 self.ticks
             );
             if let Some(i) = self
-                .m
+                .state
                 .iter()
-                .zip(reference.m.iter())
+                .zip(reference.state.iter())
                 .position(|(x, y)| x != y)
             {
                 panic!(
                     "RAM {i:04x} at tick {} native {} reference {}",
-                    self.ticks, self.m[i], reference.m[i]
+                    self.ticks, self.state[i], reference.state[i]
                 );
             }
+            assert_eq!(
+                self.request, reference.request,
+                "service request at {:?}",
+                self.phase
+            );
+            assert_eq!(
+                self.menu_ticks, reference.menu_ticks,
+                "menu timer at {:?}",
+                self.phase
+            );
+            assert_eq!(
+                (self.key_pressed, self.scanned_key),
+                (reference.key_pressed, reference.scanned_key),
+                "key result at {:?}",
+                self.phase
+            );
+            assert_eq!(
+                self.binding_index, reference.binding_index,
+                "binding index at {:?}",
+                self.phase
+            );
+            let pending = |g: &Game| {
+                (
+                    g.name_rank,
+                    g.death_notes,
+                    g.attract_wait,
+                    g.player_polls,
+                    g.candidate,
+                    g.conflicts,
+                )
+            };
+            assert_eq!(
+                pending(self),
+                pending(&reference),
+                "pending values at {:?}",
+                self.phase
+            );
+            assert_eq!(self.continuations, reference.continuations);
             assert_eq!(self.sounds, reference.sounds);
-            assert_eq!(self.sound_offsets, reference.sound_offsets);
             assert_eq!(self.tone_queue, reference.tone_queue);
             assert_eq!(self.cursor, reference.cursor);
             assert_eq!(self.vdu, reference.vdu);
@@ -410,11 +686,139 @@ impl Game {
             );
         }
     }
+    // Translate the independent interpreter state only at the host boundary.
+    #[cfg(test)]
+    fn interpreter_request(&self) -> Request {
+        let addr = usize::from(u16::from_le_bytes([self.x, self.y]));
+        match (self.phase, self.a) {
+            (Delay, units) => Request::DelayFor(units),
+            (KeyboardRequest, 129) => Request::Key(!self.x),
+            (KeyboardRequest, 121) => Request::Modifier(self.x & 127),
+            (KeyboardRequest, 122) => Request::FirstKey,
+            (KeyboardRequest, 172) => Request::KeyTable,
+            (SystemRequest, 3) => Request::Clock,
+            (SystemRequest, 7) => Request::Sound(Note::from_command(&self.state[addr..addr + 8])),
+            (SystemRequest, 0) => Request::Name,
+            _ => Request::None,
+        }
+    }
+
+    fn key_down(&self, key: FixedKey) -> bool {
+        self.keys.contains(&(key as u8))
+    }
+
     fn step_inner<const REFERENCE: bool>(&mut self) {
+        self.advance_frame::<REFERENCE>();
+        #[cfg(test)]
+        if REFERENCE {
+            self.restore_scheduler();
+        }
+    }
+
+    // Reconstruct only the values live across a yield. At a partial menu
+    // delay the high byte decrements when the low byte reaches zero.
+    #[cfg(test)]
+    fn restore_scheduler(&mut self) {
+        self.restore_continuations();
+        let waiting_for = |phase| self.phase == phase || self.continuations.contains(&phase);
+        self.name_rank = if [FlushKeys, DisableEscape, ReadName, CopyName]
+            .into_iter()
+            .any(waiting_for)
+        {
+            self.state.index
+        } else {
+            0
+        };
+        self.death_notes = if waiting_for(NextNote) {
+            // The reference counter includes the note already sent to the host.
+            let remaining = usize::from(self.state.counter) - 1;
+            &assets::DEATH_NOTES[assets::DEATH_NOTES.len() - remaining..]
+        } else {
+            &[]
+        };
+        self.attract_wait = if [ScoreWait, KeyWait, ScoreDemoWait, KeyDemoWait]
+            .into_iter()
+            .any(waiting_for)
+        {
+            self.state.counter
+        } else {
+            0
+        };
+        self.player_polls = if [
+            PollPlayers,
+            OnePlayer,
+            TwoPlayers,
+            ThreePlayers,
+            FourPlayers,
+        ]
+        .into_iter()
+        .any(waiting_for)
+        {
+            let [low, high] = [self.state.work[0], self.state.work[1]];
+            u16::from_le_bytes([low, high - u8::from(low != 0)])
+        } else {
+            0
+        };
+        self.candidate = if matches!(
+            self.phase,
+            CompareKey
+                | NextKey
+                | AcceptBinding
+                | SaveUp
+                | SaveDown
+                | SaveLeft
+                | SaveRight
+                | SaveJump
+        ) {
+            self.state.index
+        } else {
+            0
+        };
+        self.conflicts = if matches!(self.phase, CompareKey | NextKey) {
+            [self.state.work[2], self.state.work[3]]
+        } else {
+            [0; 2]
+        };
+        self.request = self.interpreter_request();
+        self.menu_ticks = 0;
+        self.binding_index = 0;
+        self.key_pressed = false;
+        self.scanned_key = None;
+        if self.phase == MenuDelay {
+            self.menu_ticks =
+                u16::from_le_bytes([self.x, self.y.wrapping_sub(u8::from(self.x != 0))])
+                    .wrapping_neg();
+        }
+        if matches!(self.phase, CompareKey | NextKey) {
+            self.binding_index = self.y;
+        }
+        if matches!(
+            self.phase,
+            CheckShift
+                | CheckControl
+                | CheckStart
+                | CheckRedefine
+                | CheckPause
+                | CheckResume
+                | CheckQuit
+                | ApplyBinding
+                | OnePlayer
+                | TwoPlayers
+                | ThreePlayers
+                | FourPlayers
+        ) {
+            self.key_pressed = self.x != 0;
+        } else if matches!(self.phase, ValidateBinding | CheckKeyboard) {
+            self.scanned_key = (self.x != u8::MAX).then_some(self.x);
+        }
+    }
+
+    fn advance_frame<const REFERENCE: bool>(&mut self) {
+        const FRAME_CYCLES: u64 = 60_000;
+        const MAX_STEP_CYCLES: u64 = 3_000_000;
         // MOS serialises non-flushing notes. Keep simulation independent of audio output.
         let mut elapsed = self.step_ms;
         self.step_ms = 30;
-        self.sound_offsets.clear();
         while let Some(duration) = self.tone_queue.front_mut() {
             if *duration > elapsed {
                 *duration -= elapsed;
@@ -428,35 +832,64 @@ impl Game {
             return;
         }
         let start = self.cycles;
-        let playing = self.block == 0x29dd;
-        let bonus = matches!(self.block, 0x2a0a | 0x2a2c);
+        let playing = self.phase == Input;
+        // Left Shift + F8/F9. Consume presses outside play too.
+        let shift = self.key_down(FixedKey::Shift);
+        let skip = shift && self.key_down(FixedKey::F8);
+        let add_life = shift && self.key_down(FixedKey::F9);
+        if playing && skip && !self.level_skip_held {
+            self.used_shortcut[usize::from(self.state.player)] = true;
+            self.phase = NextLevel;
+        } else if playing
+            && add_life
+            && !self.add_life_held
+            && self.state.lives(self.state.player) < u8::MAX
+        {
+            self.used_shortcut[usize::from(self.state.player)] = true;
+            #[cfg(test)]
+            {
+                self.state.extra_life = 1;
+            }
+            #[cfg(not(test))]
+            {
+                self.state.extra_life = true;
+            }
+        }
+        self.level_skip_held = skip;
+        self.add_life_held = add_life;
+        let bonus = matches!(self.phase, StartBonus | ContinueBonus);
         let mut wait_ms = 0;
         self.presentation = 0;
         loop {
-            let p = self.block;
-            // &2B29 seeds complemented INKEY codes. &0959 commits Jump last.
-            if p == 0x2b40
+            let p = self.phase;
+            if p == ChoosePlayers {
+                self.used_shortcut.fill(false);
+            }
+            // Restore saved keys after seeding the defaults. Jump is committed last.
+            if p == FirstEnvelope
                 && let Some(keys) = self.initial_keys.take()
             {
-                self.m[0x61..0x66].copy_from_slice(&keys.map(|k| !k));
+                self.state.bindings = keys.into();
             }
-            if p == 0x959 {
+            #[cfg(test)]
+            if REFERENCE && p == SaveJump {
                 self.keys_changed = true;
             }
-            // &2796 seeds the table. &293E returns after the entire name is copied.
-            if p == 0x2b40
+            // Save the table only after the entire name is copied.
+            if p == FirstEnvelope
                 && let Some(scores) = self.initial_scores.take()
             {
-                self.m[0x430..0x4d0].copy_from_slice(&scores);
+                self.state.rankings = scores;
             }
-            if p == 0x293e {
+            if p == CommitScore {
                 self.scores_changed = true;
             }
 
             #[cfg(test)]
-            if matches!(p, 0x2c80 | 0x2b94 | 0x29ca) && self.ticks == 0 {
+            if matches!(p, ScoreInstructions | StartTimeout | Ready) && self.ticks == 0 {
+                let p = p.address();
                 let expected = std::fs::read(format!("tests/fixtures/menu-{p:x}.bin")).unwrap();
-                let errors: Vec<_> = self.m[0x3000..0x8000]
+                let errors: Vec<_> = self.state[0x3000..0x8000]
                     .iter()
                     .zip(expected)
                     .enumerate()
@@ -471,41 +904,41 @@ impl Game {
             }
             #[cfg(test)]
             if self.transitions {
-                if p == 0x29f5 && self.ticks == 1 {
-                    self.m[0x4f] = 1;
+                if p == CheckDeath && self.ticks == 1 {
+                    self.state[0x4f] = 1;
                 }
-                if p == 0x29ff && self.ticks >= 2 {
-                    self.m[0x39] = 0;
-                    self.m[0x3d] = 1;
+                if p == CheckLevel && self.ticks >= 2 {
+                    self.state[0x39] = 0;
+                    self.state[0x3d] = 1;
                 }
             }
             #[cfg(test)]
             if let Some((section, age)) = self.late.as_mut() {
                 match p {
-                    0x29cf => {
+                    StartLevel => {
                         if let Some(&level) = [8, 16, 24, 32, 255].get(*section) {
-                            self.m[0x50] = level;
+                            self.state[0x50] = level;
                         }
                         *section += 1;
                         *age = 0;
                     }
-                    0x1e63 => {
+                    MovePlayer | Move if (p == MovePlayer) == REFERENCE => {
                         *age += 1;
-                        self.m[0x60] = match *age {
+                        self.state[0x60] = match *age {
                             0..40 => 1,
                             40..60 => 17,
                             _ => 2,
                         };
                     }
-                    0x29f5 if *age >= 100 && *section <= 4 => self.m[0x4f] = 1,
-                    0x29ff if *section == 5 => {
-                        self.m[0x39] = 0;
-                        self.m[0x3d] = 1;
+                    CheckDeath if *age >= 100 && *section <= 4 => self.state[0x4f] = 1,
+                    CheckLevel if *section == 5 => {
+                        self.state[0x39] = 0;
+                        self.state[0x3d] = 1;
                     }
                     _ => {}
                 }
             }
-            if p == 0x1b10 {
+            if p == ReadClock {
                 // OSWORD 3 polls the 100 Hz clock. Busy updates can miss the third interrupt.
                 // Work continues between the clock interrupts. A late reset
                 // shortens the next wait until an entire centisecond is missed.
@@ -520,21 +953,39 @@ impl Game {
                 wait_ms = duration - previous;
                 self.first_update = false;
             }
-            if p == 0x2e9c {
+            if p == Spawn {
                 self.first_update = true;
                 self.irq_delay_ms = 0;
             }
-            self.block = match p {
-                0x2ae0 => 0x2b15,
-                // &2C5E burns 65,536 inner iterations per unit. MOS IRQs
+            #[cfg(test)]
+            if REFERENCE {
+                self.request = self.interpreter_request();
+            }
+            self.phase = match p {
+                MenuDelay if !REFERENCE => {
+                    let limit = if playing {
+                        MAX_STEP_CYCLES + 1
+                    } else {
+                        FRAME_CYCLES
+                    };
+                    let budget = limit.saturating_sub(self.cycles - start);
+                    native::advance_delay(self, budget)
+                }
+                // Ranking inserts the score before asking for a name.
+                EnterScore if self.used_shortcut[usize::from(self.state.player)] => ShowRanking,
+                Configured => Initialise,
+                // Sound interrupts
                 // extend this to 172 ms in the 3 and 20 unit reference waits.
-                0x2c5e => {
-                    // &2C5E takes longer with active sound envelopes in the MOS IRQ.
-                    let after_bonus = self.bonus_audio && self.a == 3;
+                Delay => {
+                    // Active sound envelopes extend the wait.
+                    let Request::DelayFor(units) = std::mem::take(&mut self.request) else {
+                        unreachable!()
+                    };
+                    let after_bonus = self.bonus_audio && units == 3;
                     let duration = if after_bonus {
                         529
                     } else {
-                        u16::from(self.a) * 172
+                        u16::from(units) * 172
                     };
                     let overhead = if after_bonus { 1074 } else { 1045 };
                     let draw =
@@ -551,65 +1002,88 @@ impl Game {
                         ms
                     };
                     self.bonus_audio = false;
-                    self.x = 0;
-                    self.y = 0;
-                    self.m[0x8a] = self.nz(0);
-                    self.block = self.resume();
+                    #[cfg(test)]
+                    {
+                        self.x = 0;
+                        self.y = 0;
+                    }
+                    #[cfg(test)]
+                    {
+                        self.state.counter = 0;
+                    }
+                    #[cfg(test)]
+                    self.nz(0);
+                    self.phase = self.after_request::<REFERENCE>();
                     return;
                 }
-                0xffee => {
-                    self.display_byte();
-                    self.resume()
+                #[cfg(test)]
+                DisplayByte => {
+                    self.output_byte(self.a);
+                    self.after_request::<REFERENCE>()
                 }
-                0xfff4 => {
-                    match self.a {
-                        129 => {
-                            self.y = if self.keys.contains(&!self.x) { 255 } else { 0 };
-                            self.x = self.y;
-                            self.cycles += 224;
-                        }
-                        121 => {
-                            self.x = if self.keys.contains(&(self.x & 127)) {
-                                255
-                            } else {
-                                0
+                KeyboardRequest => {
+                    match std::mem::take(&mut self.request) {
+                        request @ (Request::Key(code) | Request::Modifier(code)) => {
+                            self.key_pressed = self.keys.contains(&code);
+                            #[cfg(test)]
+                            {
+                                self.x = if self.key_pressed { 255 } else { 0 };
+                            }
+                            if matches!(request, Request::Key(_)) {
+                                #[cfg(test)]
+                                {
+                                    self.y = self.x;
+                                }
+                                self.cycles += 224;
                             }
                         }
-                        122 => self.x = self.keys.first().copied().unwrap_or(255),
-                        172 => {
-                            self.x = 0;
-                            self.y = 0x80;
+                        Request::FirstKey => {
+                            self.scanned_key =
+                                self.keys.first().copied().filter(|&code| code != u8::MAX);
+                            #[cfg(test)]
+                            {
+                                self.x = self.scanned_key.unwrap_or(255);
+                            }
                         }
-                        _ => {}
+                        Request::KeyTable => {
+                            #[cfg(test)]
+                            {
+                                self.x = 0;
+                                self.y = 0x80;
+                            }
+                        }
+                        Request::None => {}
+                        _ => unreachable!(),
                     }
-                    self.resume()
+                    self.after_request::<REFERENCE>()
                 }
-                0xfff1 => {
-                    let addr = self.x as usize + 256 * self.y as usize;
-                    match self.a {
-                        3 => {
-                            self.m[addr] = 3;
-                            self.m[addr + 1] = 0;
+                SystemRequest => {
+                    match self.request {
+                        #[cfg(test)]
+                        Request::Clock => {
+                            #[cfg(test)]
+                            {
+                                self.state.clock = 3u16.to_le_bytes();
+                            }
                         }
-                        7 => {
-                            let note: [u8; 8] = self.m[addr..addr + 8].try_into().unwrap();
-                            if note[0] & 3 == 3 {
-                                self.movement_audio = note[2] == 1;
-                                if note[0] & 16 != 0 {
+                        Request::Sound(note) => {
+                            if note.voice() == 0 {
+                                self.movement_audio = note.envelope == 1;
+                                if note.flushes_queue() {
                                     self.tone_queue.clear();
                                 }
                                 if self.tone_queue.len() >= 6 {
                                     self.step_ms = self.tone_queue[0];
                                     return;
                                 }
-                                let flush = note[0] & 16 != 0;
+                                let flush = note.flushes_queue();
                                 let launch = if flush && playing {
                                     (self.cycles - start).div_ceil(2000) as u16
                                 } else {
                                     0
                                 };
                                 self.tone_queue.push_back(
-                                    note[6] as u16 * 50 + launch - if flush { 10 } else { 0 },
+                                    note.duration as u16 * 50 + launch - if flush { 10 } else { 0 },
                                 );
                             }
                             let offset = if wait_ms > 0 {
@@ -620,53 +1094,61 @@ impl Game {
                                 0
                             };
                             // The first step begins partway through a MOS clock period.
-                            self.sound_offsets
-                                .push(offset + if self.first_update && playing { 3 } else { 0 });
-                            self.sounds.push(note);
+                            self.sounds.push(SoundEvent {
+                                offset_ms: offset
+                                    + if self.first_update && playing { 3 } else { 0 },
+                                note,
+                            });
                             self.cycles += 645;
                         }
-                        0 => {
+                        Request::Name => {
                             let Some(name) = self.name.take() else { return };
-                            let dst = self.ptr(addr);
-                            self.y = name.len().min(self.m[addr + 2] as usize) as u8;
-                            self.m[dst..dst + self.y as usize]
-                                .copy_from_slice(&name.as_bytes()[..self.y as usize]);
-                            self.m[dst + self.y as usize] = 13;
-                            self.c = false;
+
+                            let len = name.len().min(8);
+                            self.state.entered_name[..len].copy_from_slice(&name.as_bytes()[..len]);
+                            self.state.entered_name[len] = 13;
+                            #[cfg(test)]
+                            {
+                                self.y = len as u8;
+                                self.c = false;
+                            }
                         }
-                        _ => {}
+                        Request::None => {}
+                        _ => unreachable!(),
                     }
-                    self.resume()
+                    self.request = Request::None;
+                    self.after_request::<REFERENCE>()
                 }
-                // &099D already rejected duplicates and H. Modern keyboards
-                // need no BBC row/column collision check at &09BB.
-                0x9b8 if self.desktop_keyboard && self.y == 0 => {
-                    self.m[0x8d] = 0;
+                #[cfg(test)]
+                NextKey if REFERENCE && self.desktop_keyboard && self.y == 0 => {
+                    self.state.work[2] = 0;
                     self.run_phase::<REFERENCE>(p)
                 }
                 _ => self.run_phase::<REFERENCE>(p),
             };
-            if self.block == 0x2a0a {
+            if self.phase == StartBonus {
                 self.step_ms = wait_ms.max(1);
                 self.bonus_remainder = 0;
                 self.bonus_audio = true;
                 return;
             }
-            // Return to &2A2C after SOUND. Yield so individual score
+            // Yield after each bonus sound so individual score
             // changes and flush commands remain visible during the countdown.
-            if bonus && ((p == 0xfff1 && self.block == 0x2a2c) || self.block == 0x2a30) {
+            if bonus
+                && ((p == SystemRequest && self.phase == ContinueBonus) || self.phase == NextLevel)
+            {
                 let irq = if self.movement_audio { 11004 } else { 10744 };
                 self.bonus_remainder += (self.cycles - start) * irq;
                 self.step_ms = (self.bonus_remainder / 20000000) as u16;
                 self.bonus_remainder %= 20000000;
                 return;
             }
-            // &0903 to &0926 took 1,503,084 cycles on the reference MOS.
-            if self.block == 0x926 {
+            // Delay the first key prompt to match the reference recording.
+            if self.phase == AskUp {
                 self.prompt_wait = 24;
                 return;
             }
-            if self.block == 0x29dd {
+            if self.phase == Input {
                 if playing && wait_ms != 0 {
                     self.step_ms = wait_ms;
                 } else if !playing {
@@ -676,11 +1158,13 @@ impl Game {
                 return;
             }
             let used = self.cycles - start;
-            if !playing && used >= 60000 && matches!(p, 0x2c64 | 0x2db7 | 0xfff4) {
+            if !playing && used >= FRAME_CYCLES && matches!(p, MenuDelay | KeyboardRequest) {
                 self.step_ms = ((used + self.presentation) / 2000).max(30) as u16;
                 return;
             }
-            if used > 3000000 || (used > 60000 && p == 0xfff4 && self.keys.contains(&0x54)) {
+            if used > MAX_STEP_CYCLES
+                || (used > FRAME_CYCLES && p == KeyboardRequest && self.key_down(FixedKey::Pause))
+            {
                 return;
             }
         }
@@ -711,7 +1195,7 @@ fn check_replay(transitions: bool) {
             break;
         }
     }
-    assert_eq!(g.ticks, 1, "{:04x}", g.block);
+    assert_eq!(g.ticks, 1, "{:?}", g.phase);
     let count = if transitions { 35 } else { 356 };
     assert_eq!(data.len(), count * 21584);
     let times: Vec<_> = include_str!("../tests/fixtures/audio.csv")
@@ -728,7 +1212,12 @@ fn check_replay(transitions: bool) {
                 "tick {i} timed at {elapsed_ms} ms, error {diff} samples"
             );
         }
-        let actual = [&g.m[32..112], &g.m[1024..2048], &g.m[0x3000..0x8000]].concat();
+        let actual = [
+            &g.state[32..112],
+            &g.state[1024..2048],
+            &g.state[0x3000..0x8000],
+        ]
+        .concat();
         let diff: Vec<_> = actual
             .iter()
             .zip(f)
@@ -767,7 +1256,10 @@ fn check_replay(transitions: bool) {
         return;
     }
     assert_eq!(
-        g.sounds.concat(),
+        g.sounds
+            .iter()
+            .flat_map(|event| event.note.command())
+            .collect::<Vec<_>>(),
         include_bytes!("../tests/fixtures/sounds.bin").as_slice()
     );
 }
@@ -783,9 +1275,9 @@ fn high_score_entry() {
         }
     }
     g.keys.clear();
-    g.m[0x20] = 1;
-    g.m[0x28] = 9;
-    g.m[0x4f] = 1;
+    g.state[0x20] = 1;
+    g.state[0x28] = 9;
+    g.state[0x4f] = 1;
     for _ in 0..500 {
         g.step();
         if g.entering_name() {
@@ -793,12 +1285,12 @@ fn high_score_entry() {
         }
     }
     assert!(g.entering_name());
-    let before = g.m[0x3000..0x8000].to_vec();
+    let before = g.state[0x3000..0x8000].to_vec();
     g.echo_name("RUSTY");
-    assert!(g.m[0x3000..0x8000] != before);
+    assert!(g.state[0x3000..0x8000] != before);
     g.name = Some("RUSTY".into());
     g.step();
-    assert_eq!(&g.m[0x438..0x440], b"RUSTY   ");
+    assert_eq!(&g.state[0x438..0x440], b"RUSTY   ");
 }
 
 #[test]
@@ -811,11 +1303,11 @@ fn four_player_rotation() {
             break;
         }
     }
-    assert_eq!(g.m[0x5e], 4);
+    assert_eq!(g.state[0x5e], 4);
     g.keys.clear();
     for player in 0..4 {
-        assert_eq!(g.m[0x5d], player);
-        g.m[0x4f] = 1;
+        assert_eq!(g.state[0x5d], player);
+        g.state[0x4f] = 1;
         let tick = g.ticks;
         for _ in 0..500 {
             g.step();
@@ -825,8 +1317,37 @@ fn four_player_rotation() {
         }
         assert_eq!(g.ticks, tick + 1);
     }
-    assert_eq!(g.m[0x5d], 0);
-    assert_eq!(&g.m[0x20..0x24], &[4; 4]);
+    assert_eq!(g.state[0x5d], 0);
+    assert_eq!(&g.state[0x20..0x24], &[4; 4]);
+}
+
+#[test]
+fn pause_and_abort_return_to_attract_mode() {
+    let mut game = Game::desktop();
+    for i in 0..500 {
+        game.keys = vec![if i < 20 { 0x51 } else { 0x30 }];
+        game.step();
+        if game.ticks != 0 {
+            break;
+        }
+    }
+    assert_eq!(game.ticks, 1);
+    let screen = game.state.screen;
+    game.keys = vec![0x54]; // Hold
+    for _ in 0..4 {
+        game.step();
+        assert_eq!(game.ticks, 1);
+        assert!(game.state.screen == screen);
+    }
+    game.keys.push(0x70); // Escape
+    for _ in 0..100 {
+        game.step();
+        if game.phase == MenuDelay {
+            break;
+        }
+    }
+    assert_eq!(game.phase, MenuDelay);
+    assert_eq!(game.ticks, 1);
 }
 
 #[test]
@@ -834,14 +1355,14 @@ fn desktop_wasd_remapping() {
     let mut g = Game::desktop();
     for _ in 0..20 {
         g.step();
-        if g.block == 0x2db7 {
+        if g.phase == MenuDelay {
             break;
         }
     }
     g.keys = vec![0x46];
     for _ in 0..20 {
         g.step();
-        if g.block == 0x903 || g.m[0x28] == 0x54 {
+        if g.phase == Redefine || g.state[0x28] == 0x54 {
             break;
         }
     }
@@ -863,7 +1384,7 @@ fn desktop_wasd_remapping() {
         g.step();
         g.keys.clear();
         g.step();
-        assert_eq!(g.m[0x60], count, "after key {code:x}");
+        assert_eq!(g.state[0x60], count, "after key {code:x}");
         if count < 5 {
             assert!(g.take_completed_keys().is_none());
         }
@@ -875,7 +1396,7 @@ fn desktop_wasd_remapping() {
     g.restore_keys_on_boot(bindings);
     g.step();
     // MOS INKEY stores complemented key numbers.
-    assert_eq!(&g.m[0x61..0x66], &[!0x32, !0x41, !0x51, !0x21, !0x62]);
+    assert_eq!(&g.state[0x61..0x66], &[!0x32, !0x41, !0x51, !0x21, !0x62]);
     for i in 0..500 {
         g.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
         g.step();
@@ -886,7 +1407,7 @@ fn desktop_wasd_remapping() {
     assert_eq!(g.ticks, 1);
     g.keys = vec![0x51];
     g.step();
-    assert_eq!(g.m[0x60], 4, "S must set Down during gameplay");
+    assert_eq!(g.state[0x60], 4, "S must set Down during gameplay");
 }
 
 #[test]
@@ -895,14 +1416,14 @@ fn redefine_keys() {
         let mut g = Game::boot();
         for _ in 0..20 {
             g.step();
-            if g.block == 0x2db7 {
+            if g.phase == MenuDelay {
                 break;
             }
         }
         g.keys = vec![0x46];
         for _ in 0..20 {
             g.step();
-            if g.block == 0x903 || g.m[0x28] == 0x54 {
+            if g.phase == Redefine || g.state[0x28] == 0x54 {
                 break;
             }
         }
@@ -924,14 +1445,14 @@ fn redefine_keys() {
                 &[0x10, 0x41, 0x36, 0x37, 0x62],
             )
         };
-        assert_eq!(&g.m[0x60..0x66], &capture[..6]);
+        assert_eq!(&g.state[0x60..0x66], &capture[..6]);
         for (index, &code) in keys.iter().enumerate() {
             g.keys = vec![code];
             g.step();
             g.keys.clear();
             g.step();
             assert_eq!(
-                &g.m[0x60..0x66],
+                &g.state[0x60..0x66],
                 &capture[(index + 1) * 6..(index + 2) * 6],
                 "key {code:x} after held={held}"
             );
@@ -971,19 +1492,25 @@ fn natural_level_progression() {
             frame[index as usize] = change[2];
         }
         let actual = [
-            &g.m[32..112],
-            &g.m[1024..1064],
-            &g.m[1536..2048],
-            &g.m[0x3000..0x8000],
+            &g.state[32..112],
+            &g.state[1024..1064],
+            &g.state[1536..2048],
+            &g.state[0x3000..0x8000],
         ]
         .concat();
         if let Some(j) = actual.iter().zip(&frame).position(|(a, b)| a != b) {
             panic!(
                 "tick {i}, level {} byte {j} expected {} got {}",
-                g.m[80], frame[j], actual[j]
+                g.state[80], frame[j], actual[j]
             );
         }
-        timeline.push((native_ms, oracle[i], g.m[80], g.m[32], g.sounds.len()));
+        timeline.push((
+            native_ms,
+            oracle[i],
+            g.state[80],
+            g.state[32],
+            g.sounds.len(),
+        ));
         compared += 1;
         if i == input.len() {
             break;
@@ -1003,7 +1530,10 @@ fn natural_level_progression() {
         }
         assert_eq!(g.ticks, i + 2);
     }
-    println!("Compared {compared} frames, reached level {}", g.m[80] + 1);
+    println!(
+        "Compared {compared} frames, reached level {}",
+        g.state[80] + 1
+    );
     assert_eq!(compared, input.len() + 1);
     assert_eq!(compared, oracle.len());
     let max_us = timeline
@@ -1023,14 +1553,127 @@ fn natural_level_progression() {
         std::fs::write("route-timing.csv", data).unwrap();
     }
     let expected = std::fs::read("tests/fixtures/route-sounds.bin").unwrap();
-    let notes = g.sounds.concat();
+    let notes = g
+        .sounds
+        .iter()
+        .flat_map(|event| event.note.command())
+        .collect::<Vec<_>>();
     assert_eq!(notes.len(), expected.len());
     for (j, (n, e)) in notes.iter().zip(expected).enumerate() {
         assert_eq!(*n, e, "sound byte {j}");
     }
-    assert_eq!(g.m[80], 8);
-    assert_eq!(g.m[32], 9);
+    assert_eq!(g.state[80], 8);
+    assert_eq!(g.state[32], 9);
     assert_eq!(notes.len(), 6107 * 8);
+}
+
+#[test]
+fn shortcuts_block_scores_until_the_next_game() {
+    for key in [0x76, 0x77] {
+        let mut game = Game::desktop();
+        for assisted in [true, false] {
+            for i in 0..500 {
+                game.keys = vec![if i < 20 { 0x51 } else { 0x30 }];
+                game.step();
+                if game.phase == Input {
+                    break;
+                }
+            }
+            assert_eq!(game.phase, Input);
+            let rankings = game.state.rankings;
+            if assisted {
+                game.keys = vec![0, key];
+                game.step();
+                game.keys.clear();
+                for _ in 0..100 {
+                    if game.phase == Input {
+                        break;
+                    }
+                    game.step();
+                }
+            }
+            assert_eq!(game.phase, Input);
+            game.keys.clear();
+            game.state.lives[0] = 1;
+            game.state.score.digits[3] = 9;
+            game.state.dead = 1;
+            for _ in 0..500 {
+                game.step();
+                if game.entering_name() || game.phase == MenuDelay {
+                    break;
+                }
+            }
+            assert_eq!(game.entering_name(), !assisted, "key {key:#x}");
+            if assisted {
+                assert_eq!(game.phase, MenuDelay);
+                assert_eq!(game.state.rankings, rankings);
+                assert!(game.take_completed_scores().is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn add_one_life_per_press() {
+    let mut game = Game::desktop();
+    for i in 0..500 {
+        game.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        game.step();
+        if game.ticks > 0 {
+            break;
+        }
+    }
+    assert_eq!(game.phase, Input);
+    let mut expected = game.state.lives;
+    let score = game.state.score;
+    game.keys = vec![0x77];
+    game.step();
+    assert_eq!(game.state.lives, expected);
+    for _ in 0..2 {
+        game.keys = vec![0, 0x77];
+        game.step();
+        expected[0] += 1;
+        assert_eq!(game.state.lives, expected);
+        game.step();
+        assert_eq!(game.state.lives, expected);
+        assert_eq!(game.state.score, score);
+        game.keys = vec![0];
+        game.step();
+    }
+}
+
+#[test]
+fn skip_level_once_per_press() {
+    let mut game = Game::desktop();
+    for i in 0..500 {
+        game.keys = if i < 20 { vec![0x51] } else { vec![0x30] };
+        game.step();
+        if game.ticks > 0 {
+            break;
+        }
+    }
+    assert_eq!(game.phase, Input);
+    let lives = game.state.lives;
+    let score = game.state.score;
+    game.keys = vec![0x76];
+    game.step();
+    assert_eq!(game.state.level, 0);
+    for level in 1..=2 {
+        game.keys = vec![0, 0x76];
+        for _ in 0..100 {
+            game.step();
+            if game.phase == Input {
+                break;
+            }
+        }
+        assert_eq!(game.phase, Input);
+        game.step();
+        assert_eq!(game.state.level, level);
+        assert_eq!(game.state.lives, lives);
+        assert_eq!(game.state.score, score);
+        game.keys = vec![0];
+        game.step();
+    }
 }
 
 #[test]
@@ -1045,15 +1688,15 @@ fn bonus_cadence() {
     }
     game.keys.clear();
     for level in 0..8 {
-        game.m[0x39] = 0;
+        game.state[0x39] = 0;
         game.step();
-        assert_eq!(game.block, 0x2a0a);
+        assert_eq!(game.phase, StartBonus);
         let mut bonus = 0u64;
 
         for _ in 0..300 {
             game.step();
             bonus += u64::from(game.step_ms);
-            if game.block == 0x2a30 {
+            if game.phase == NextLevel {
                 break;
             }
         }
@@ -1062,11 +1705,11 @@ fn bonus_cadence() {
         for _ in 0..100 {
             game.step();
             redraw += u64::from(game.step_ms);
-            if game.block == 0x29dd {
+            if game.phase == Input {
                 break;
             }
         }
-        assert_eq!(game.m[0x50], level + 1);
+        assert_eq!(game.state[0x50], level + 1);
         let time = |address: &str| -> u64 {
             include_str!("../tests/fixtures/bonus.csv")
                 .lines()
@@ -1111,10 +1754,10 @@ fn later_rounds_and_wrap() {
         }
         assert_eq!(g.ticks, i + 1);
         let actual = [
-            &g.m[32..112],
-            &g.m[1024..1064],
-            &g.m[1536..2048],
-            &g.m[0x3000..0x8000],
+            &g.state[32..112],
+            &g.state[1024..1064],
+            &g.state[1536..2048],
+            &g.state[0x3000..0x8000],
         ]
         .concat();
         if let Some(offset) = actual.iter().zip(expected).position(|(a, b)| a != b) {
@@ -1125,7 +1768,7 @@ fn later_rounds_and_wrap() {
         }
     }
     assert_eq!(g.late.unwrap().0, 6);
-    assert_eq!(g.m[0x50], 0);
+    assert_eq!(g.state[0x50], 0);
 }
 
 #[test]

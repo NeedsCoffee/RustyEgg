@@ -16,7 +16,9 @@ fn read(slot: usize) -> String {
     String::from_utf8_lossy(&bytes[..len]).into_owned()
 }
 
-fn write(slot: usize, text: String) {
+fn write(slot: usize, encoded: std::io::Result<String>) {
+    // Keep the previous browser save if the new record cannot be encoded.
+    let Ok(text) = encoded else { return };
     unsafe { save(slot, text.as_ptr(), text.len()) }
 }
 
@@ -91,10 +93,10 @@ pub fn poll(ms: u32) {
         }
         let game = &mut app.session.game;
         if let Some(keys) = game.take_completed_keys() {
-            write(0, keymap::encode(keys).unwrap());
+            write(0, keymap::encode(keys));
         }
         if let Some(table) = game.take_completed_scores() {
-            write(1, scores::encode(table).unwrap());
+            write(1, scores::encode(table));
         }
     });
 }
@@ -103,7 +105,7 @@ pub fn poll(ms: u32) {
 #[unsafe(no_mangle)]
 pub fn action(index: usize) -> usize {
     APP.with_borrow(|app| {
-        let code = !app.session.game.m[0x61 + index];
+        let code = app.session.game.binding(index);
         keymap::KEYS
             .iter()
             .find(|(_, value)| *value == code)
