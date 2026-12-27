@@ -13,6 +13,12 @@ strip = true
 [profile.compact]
 inherits = "release"
 
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive", "min_const_generics", "extern_crate_alloc"] }
+
+[dev-dependencies]
+rustyegg-oracle = { path = "tests/oracle" }
+
 [features]
 default = ["portable"]
 portable = ["dep:cpal", "dep:minifb"]

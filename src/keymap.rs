@@ -164,7 +164,10 @@ fn saved_keys_survive_restart() {
     let text = fs::read_to_string(&path).unwrap();
     fs::remove_file(path).unwrap();
     g.step();
-    assert_eq!(&g.m[0x61..0x66], &[!0x32, !0x41, !0x51, !0x21, !0x62]);
+    assert_eq!(
+        std::array::from_fn(|i| g.binding(i)),
+        [0x32, 0x41, 0x51, 0x21, 0x62]
+    );
     for invalid in ["H", "W", "Unknown", ""] {
         assert!(parse(&text.replace("Down=S", &format!("Down={invalid}"))).is_none());
     }

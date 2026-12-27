@@ -103,7 +103,7 @@ pub fn poll(ms: u32) {
 #[unsafe(no_mangle)]
 pub fn action(index: usize) -> usize {
     APP.with_borrow(|app| {
-        let code = !app.session.game.m[0x61 + index];
+        let code = app.session.game.binding(index);
         keymap::KEYS
             .iter()
             .find(|(_, value)| *value == code)

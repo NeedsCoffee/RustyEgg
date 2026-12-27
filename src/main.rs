@@ -98,7 +98,7 @@ impl Session {
                     game.keys.push(code);
                 }
                 if game.entering_name() && pressed(k) {
-                    let c = game.m[0x8000 + code as usize];
+                    let c = game.key_character(code);
                     match k {
                         Enter => {
                             game.name = Some(std::mem::take(name));
@@ -135,7 +135,7 @@ impl Session {
                 }
                 *next += u64::from(game.step_ms);
             }
-            display.update(&game.m[0x3000..0x8000], pixels)
+            display.update(game.screen(), pixels)
         }
     }
 }
@@ -425,7 +425,7 @@ fn replay_preserves_every_presented_frame() {
         if loader {
             expected.copy_from_slice(&session.pixels);
         } else {
-            display::tests::render(&session.game.m[0x3000..0x8000], &mut expected);
+            display::tests::render(session.game.screen(), &mut expected);
         }
         assert!(presented == expected, "display mismatch at poll {tick}");
         #[cfg(windows)]

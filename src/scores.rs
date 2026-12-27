@@ -85,9 +85,10 @@ fn score_survives_restart() {
         }
     }
     game.keys.clear();
-    game.m[0x20] = 1;
-    game.m[0x28] = 9;
-    game.m[0x4f] = 1;
+    let progress = game.player_progress_mut();
+    *progress.lives = 1;
+    progress.score[0] = 9;
+    *progress.dead = 1;
     for _ in 0..500 {
         game.step();
         if game.entering_name() {
@@ -107,8 +108,8 @@ fn score_survives_restart() {
     load(&path, &mut restarted).unwrap();
     fs::remove_file(path).unwrap();
     restarted.step();
-    assert_eq!(&restarted.m[0x430..0x4d0], &table);
+    assert_eq!(restarted.rankings(), &table);
     let mut fresh = Game::desktop();
     fresh.step();
-    assert_ne!(&fresh.m[0x3000..0x8000], &restarted.m[0x3000..0x8000]);
+    assert_ne!(fresh.screen(), restarted.screen());
 }

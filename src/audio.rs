@@ -455,7 +455,7 @@ fn check_native(alternate: bool) {
             if alternate {
                 let start = tick * 21584 + 1104;
                 assert!(
-                    game.m[0x3000..0x8000] == frames[start..start + 20480],
+                    game.screen()[..] == frames[start..start + 20480],
                     "screen at {tick}"
                 );
             }

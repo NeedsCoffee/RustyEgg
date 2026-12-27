@@ -891,15 +891,21 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rustyegg"
 version = "1.0.0"
 dependencies = [
+ "bytemuck",
  "cpal",
  "dasp_sample",
  "drm",
  "libc",
  "minifb",
+ "rustyegg-oracle",
  "windows",
  "windows-sys 0.61.2",
  "winresource",
 ]
+
+[[package]]
+name = "rustyegg-oracle"
+version = "0.1.0"
 
 [[package]]
 name = "same-file"

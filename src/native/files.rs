@@ -187,8 +187,8 @@ mod tests {
         })
         .unwrap();
         restarted.step();
-        assert_eq!(&restarted.m[0x61..0x66], &keys.map(|key| !key));
-        assert_eq!(&restarted.m[0x430..0x4d0], &table);
+        assert_eq!(std::array::from_fn(|i| restarted.binding(i)), keys);
+        assert_eq!(restarted.rankings(), &table);
         assert!(
             dir.save("keys.ini", Err(std::io::ErrorKind::InvalidData.into()))
                 .is_err()

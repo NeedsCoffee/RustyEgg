@@ -1,0 +1,63 @@
+//! Variable BBC cycle costs that affect frame pacing and sound offsets.
+//! Keep timing independent of the order in which Rust evaluates the game rules.
+use super::{Action, Direction};
+
+pub(super) fn player_input(action: Action, directions: u8) -> u64 {
+    let dispatch = match action {
+        Action::Walk => 1,
+        Action::Climb => 10,
+        Action::Jump => 7,
+        Action::Fall => 15,
+        Action::Ride => 16,
+    };
+    41 + 4 * u64::from(directions.count_ones()) + dispatch
+}
+
+pub(super) fn player_pose(facing: i8, offset: u8, climbing: bool, moving: bool) -> u64 {
+    let facing_cost = match facing.signum() {
+        0 => 11,
+        1 => 14,
+        _ => 15,
+    };
+    let motion = match (climbing, moving) {
+        (true, true) => 1,
+        (true, false) => 5,
+        (false, true) => 2,
+        (false, false) => 3,
+    };
+    facing_cost + 37 + 3 * u64::from(offset >= 4) + motion
+}
+
+// The direction scan examined every bit through the highest set bit.
+pub(super) fn direction_scan(mask: u8) -> u64 {
+    let bits = (u8::BITS - mask.leading_zeros()).max(1);
+    10 + u64::from(bits * 10 + mask.count_ones())
+}
+
+pub(super) fn hen_step(direction: Direction, changes_tile: bool) -> u64 {
+    let travel = match direction {
+        Direction::Left => 9,
+        Direction::Right => 13,
+        Direction::Up => 17,
+        Direction::Down | Direction::Idle => 16,
+    };
+    58 + travel + 6 * u64::from(changes_tile)
+}
+
+pub(super) fn hen_peck(direction: Direction, step: u8) -> u64 {
+    47 + u64::from(step != 0)
+        + 3 * u64::from(direction == Direction::Left)
+        + 3 * u64::from(step == 8)
+}
+
+pub(super) fn score_comparison(equal_digits: usize, qualifies: bool) -> u64 {
+    // Equal digits cost 20 cycles except for the final digit of a tie.
+    let finish = if qualifies {
+        259
+    } else if equal_digits == 8 {
+        12
+    } else {
+        27
+    };
+    59 + 20 * equal_digits as u64 + finish
+}
