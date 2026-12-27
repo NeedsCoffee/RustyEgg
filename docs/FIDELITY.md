@@ -134,21 +134,28 @@ costs such as scanning possible hen directions and comparing score digits.
 The [typed game state](../src/game/state.rs) holds players, actors, tiles,
 a Mode 2 framebuffer and keyboard bindings. The production build has no
 BBC RAM image or byte-indexed game state. [Layouts, sprites and captions](../src/game/assets.rs)
-are independent assets. Sound requests carry channel, envelope, pitch and
-duration. Only regression builds add padding and a byte view for comparison
+are independent assets. Each sound event keeps the note and its offset in
+milliseconds together. The replay test serialises the offsets first and the
+notes second to preserve the original fingerprint.
+
+The [actor schedule](../src/game/schedule.rs) advances one slot per update.
+Even an empty hen slot consumes its turn. The [countdown](../src/game/native/countdown.rs)
+erases and redraws changed digits from right to left to preserve XOR drawing
+and timing. Only regression builds add padding and a byte view for comparison
 with the interpreter. The host uses `Game::screen`, `Game::key_character`
 and `Game::binding` in place of raw offsets.
 
 [Sprite drawing](../src/game/native/sprite.rs) combines packed bitmap rows with
 the two interleaved pixels of Mode 2. Cycle charges and asset-specific
 read costs preserve the original frame pacing and audio offsets.
-[Player records](../src/game/native/players.rs) retain each player's lives,
+[Player records](../src/game/player.rs) retain each player's lives,
 level, score, bonus and collected items. The active turn keeps its own score
-and bonus until the game saves the turn. Ranking entries preserve the eight
+and bonus until the game saves the turn. [Ranking entries](../src/game/ranking.rs) preserve the eight
 decimal digits and eight name bytes used by existing score files.
 
 The shared random generator advances once per draw, including rejected hen
-directions. Changing that order can affect later movement and demo levels. [Movement](../src/game/native/movement.rs) resumes
+directions. Changing that order can affect later movement and demo levels.
+[Movement](../src/game/native/movement.rs) resumes
 after egg and grain sounds at separate continuations.
 
 The [production integration test](../tests/production_route.rs) uses the

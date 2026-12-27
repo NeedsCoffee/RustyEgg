@@ -6,7 +6,10 @@ use super::phase::Phase::{self, *};
 use super::{
     Game, Note, Request,
     assets::{Caption, DEATH_NOTES, LAYOUTS, PALETTE, SPRITES, Sprite},
-    state::{Action, Direction, Hen, Pickup, Tile},
+    board::{Pickup, Tile},
+    hen::{Direction, Hen, HenPhase},
+    schedule::Update,
+    state::Action,
 };
 // Omit register expressions entirely from production, including reads
 // of registers that exist only in the reference build.
@@ -37,6 +40,7 @@ fn probe_height(y: u8, offset: u8) -> u8 {
 mod actors;
 mod bonus;
 mod controls;
+mod countdown;
 mod drawing;
 mod frame;
 mod menu;
@@ -49,21 +53,14 @@ mod sound;
 mod sprite;
 mod stages;
 mod timing;
-use bonus::run_bonus;
-use controls::run_controls;
-use frame::run_frame;
 pub(super) use menu::advance_delay;
-use menu::menu;
 use movement::collect;
 #[cfg(test)]
 use movement::move_player;
 
-use round::run_round;
 use round::spawn;
-use scores::score_entry;
 #[cfg(test)]
 use sound::movement_sound;
-use sound::run_sound;
 
 // Mode 2 packs two pixels per byte and eight scan lines per band.
 struct PixelPosition {
@@ -111,40 +108,78 @@ fn select_sprite(g: &mut Game, sprite: u8) -> &'static Sprite {
 // and the two bonus-countdown presentation boundaries.
 pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
     match phase {
-        ShowBindings | Redefine | BeginBinding | AskUp | ScanShift | CheckShift | ScanControl
-        | CheckControl | ScanKeyboard | CheckKeyboard | ValidateBinding | RejectBinding
-        | ListBindings | CheckPause | PollResume | CheckResume | CheckQuit | PollWhilePaused
-        | CheckUnpause | ReadControls | ApplyBinding => run_controls(g, phase),
+        ShowBindings | Redefine => controls::display_bindings(g, phase),
+        ListBindings => controls::list_bindings(g),
+        BeginBinding => controls::begin_binding(g),
+        AskUp => controls::begin_key_selection(g),
+        ScanShift | ScanControl => controls::scan_modifier(g, phase),
+        CheckShift | CheckControl => controls::check_modifier(g, phase),
+        ScanKeyboard => controls::scan_keyboard(g),
+        CheckKeyboard => controls::check_keyboard(g),
+        ValidateBinding => controls::validate_binding(g),
+        RejectBinding => controls::reject_binding(g),
+        PollResume => controls::poll_resume(g),
+        CheckPause | CheckResume | CheckQuit => controls::check_pause_key(g, phase),
+        PollWhilePaused => controls::poll_while_paused(g),
+        CheckUnpause => controls::check_unpause(g),
+        ReadControls => controls::read_controls(g),
+        ApplyBinding => controls::apply_binding(g),
+        ReadClock => frame::read_clock(g),
+        Input => frame::poll_pause(g),
+        Move => frame::move_player(g),
+        PlayFootstep => frame::play_footstep(g),
+        UpdateActors => frame::update_actors(g),
+        CheckDeath => frame::check_death(g),
+        CheckLevel => frame::check_level(g),
+        AnnouncePlayer => round::announce_player(g),
+        Ready => round::ready(g),
+        StartLevel => round::start_level(g),
+        ClearEscape | ClearGameOver => round::clear_escape(g, phase),
+        NextLevel => round::next_level(g),
+        Death => round::begin_death(g),
+        LoseLife => round::lose_life(g),
+        EnterScore => round::enter_score(g),
+        ShowRanking => round::show_ranking(g),
+        RetirePlayer => round::retire_player(g),
+        NextPlayer => round::next_player(g),
+        PlacePlayer => round::place_player(g),
+        StartBonus | ContinueBonus => bonus::check_bonus(g, phase),
+        AwardBonus => bonus::award_bonus(g),
+        RankScore => scores::rank_score(g),
+        FlushKeys => scores::flush_keys(g),
+        DisableEscape => scores::disable_escape(g),
+        ReadName => scores::request_name(g),
+        CopyName => scores::copy_name(g),
+        DeathSound | NextNote => sound::play_death_note(g, phase),
+        Boot => menu::boot(g),
+        Initialise => menu::initialise(g),
+        FirstEnvelope => menu::configure_envelopes(g),
+        SetPalette => menu::set_palette(g),
+        ChoosePlayers => menu::choose_players(g),
+        StartTimeout => menu::start_timeout(g),
+        PollPlayers => menu::poll_players(g),
+        OnePlayer | TwoPlayers | ThreePlayers | FourPlayers => menu::check_player_count(g, phase),
+        StartPlayers => menu::start_players(g),
+        Attract => menu::attract(g),
+        HighScores => menu::display_high_scores(g),
+        ScoreInstructions | KeyInstructions => menu::show_instructions(g, phase),
+        ScoreDemo | KeyDemo => menu::begin_demo(g, phase),
+        ScoreWait | ScoreDemoWait | KeyWait | KeyDemoWait => menu::wait_for_start(g, phase),
+        Demo => menu::demo(g),
+        CheckStart => menu::check_start(g),
+        CheckRedefine => menu::check_redefine(g),
+        RestartTitle => menu::restart_title(g),
+        MenuInput => menu::menu_input(g),
+        StartDelay => menu::start_delay(g),
         EndMovementSound => g.transition(UpdateActors, 6),
         CommitScore => g.transition(ShowRanking, 6),
         EndDemo => {
             let next = g.pending.demo.take().expect("demo screen");
             g.transition(next, 6)
         }
-        ReadClock => run_frame(g, phase),
-        CollectEgg | CollectGrain => collect(
-            g,
-            if phase == CollectGrain {
-                Pickup::Grain
-            } else {
-                Pickup::Egg
-            },
-        ),
-        RankScore | FlushKeys | DisableEscape | ReadName | CopyName => score_entry(g, phase),
-        AnnouncePlayer | Ready | StartLevel | ClearEscape | ClearGameOver => run_round(g, phase),
-        Input | Move | PlayFootstep | UpdateActors | CheckDeath | CheckLevel => run_frame(g, phase),
-        StartBonus | ContinueBonus | AwardBonus => run_bonus(g, phase),
-        NextLevel | Death | LoseLife | EnterScore | ShowRanking | RetirePlayer | NextPlayer => {
-            run_round(g, phase)
-        }
-        Boot | Initialise | FirstEnvelope | SetPalette | ChoosePlayers | StartTimeout
-        | PollPlayers | OnePlayer | TwoPlayers | ThreePlayers | FourPlayers | StartPlayers
-        | Attract | HighScores | ScoreInstructions | ScoreWait | ScoreDemo | ScoreDemoWait
-        | KeyInstructions | KeyWait | KeyDemo | KeyDemoWait | Demo | CheckStart | CheckRedefine
-        | RestartTitle | MenuInput | StartDelay => menu(g, phase),
+        CollectEgg => collect(g, Pickup::Egg),
+        CollectGrain => collect(g, Pickup::Grain),
         Spawn => spawn(g),
-        PlacePlayer => run_round(g, phase),
-        DeathSound | NextNote => run_sound(g, phase),
         MenuDelay | SystemRequest | KeyboardRequest | Configured | Delay => {
             unreachable!("handled by the host")
         }

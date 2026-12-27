@@ -5,183 +5,195 @@ use super::Request;
 use super::drawing::{KEY_PROMPTS, draw_caption, key_label, show_bindings};
 use super::requests::{await_host, poll_key};
 
-pub(super) const QUIT: u8 = 0x80;
+use crate::game::input::Controls;
 
-pub(super) fn run_controls(g: &mut Game, phase: Phase) -> Phase {
-    match phase {
-        ShowBindings | Redefine => {
-            let show = phase == ShowBindings;
-            draw_caption(
-                g,
-                #[cfg(test)]
-                if show { 2974 } else { 2313 },
-                if show {
-                    Caption::Keys
-                } else {
-                    Caption::Selection
-                },
-            );
-            g.request = Request::KeyTable;
-            snapshot!(g, a = 172, x = 0, y = g.nz(255));
-            await_host(
-                g,
-                KeyboardRequest,
-                if show { ListBindings } else { BeginBinding },
-                if show { 25 } else { 22 },
-            )
-        }
-        ListBindings => {
-            show_bindings(g);
-            g.transition(KeyInstructions, 0)
-        }
-        BeginBinding => {
-            #[cfg(test)]
-            {
-                g.state.source = 0x8000u16.to_le_bytes();
-            }
-            #[cfg(test)]
-            {
-                g.state.input = 0;
-                g.state.score.digits[0] = 84;
-            }
-            draw_caption(
-                g,
-                #[cfg(test)]
-                2341,
-                KEY_PROMPTS[0].1,
-            );
-            g.cycles += 26;
-            AskUp
-        }
-        AskUp => start_binding(g, 0),
-        ScanShift | ScanControl => {
-            g.request = Request::Modifier(u8::from(phase == ScanControl));
-            snapshot!(
-                g,
-                a = 121,
-                x = g.nz(if phase == ScanShift { 128 } else { 129 })
-            );
-            await_host(
-                g,
-                KeyboardRequest,
-                if phase == ScanShift {
-                    CheckShift
-                } else {
-                    CheckControl
-                },
-                10,
-            )
-        }
-        CheckShift | CheckControl => {
-            snapshot!(g, a = g.nz(g.x));
-            if !std::mem::take(&mut g.key_pressed) {
-                g.cycles += 5;
-                return if phase == CheckShift {
-                    ScanControl
-                } else {
-                    ScanKeyboard
-                };
-            }
-            let code = u8::from(phase == CheckControl);
-            g.scanned_key = Some(code);
-            snapshot!(g, x = g.nz(code));
-            g.cycles += 9;
-            ValidateBinding
-        }
-        ScanKeyboard => {
-            g.request = Request::FirstKey;
-            snapshot!(g, a = g.nz(122));
-            await_host(g, KeyboardRequest, CheckKeyboard, 8)
-        }
-        CheckKeyboard => {
-            snapshot!(g, c = g.x == 255);
-            let empty = g.scanned_key.is_none();
-            g.cycles += 4 + u64::from(empty);
-            if empty { ScanShift } else { ValidateBinding }
-        }
-        ValidateBinding => validate_binding(g),
-        RejectBinding => {
-            g.emit(
-                #[cfg(test)]
-                2512,
-                7,
-            );
-            g.cycles += 11;
-            ScanShift
-        }
-        PollResume => poll_key(g, 171, CheckResume),
-        CheckPause | CheckResume | CheckQuit => {
-            snapshot!(g, c = true);
-            if !std::mem::take(&mut g.key_pressed) {
-                g.cycles += 5;
-                return if phase == CheckPause {
-                    ReadControls
-                } else {
-                    PollWhilePaused
-                };
-            }
-            g.cycles += 4;
-            match phase {
-                CheckPause => PollResume,
-                CheckResume => poll_key(g, 143, CheckQuit),
-                _ => {
-                    snapshot!(g, a = g.nz(128));
-                    g.state.input = QUIT;
-                    g.transition(Move, 11)
-                }
-            }
-        }
-        PollWhilePaused => {
-            g.pending.paused = true;
-            #[cfg(test)]
-            g.trace_call(CheckUnpause);
-            g.cycles += 6;
-            ReadControls
-        }
-        CheckUnpause => {
-            g.cycles += 5;
-            if g.state.input == 0 {
-                g.cycles += 1;
-                PollResume
-            } else {
-                ReadControls
-            }
-        }
-        ReadControls => {
-            g.state.input = 0;
-            g.cycles += 10;
-            poll_control(g)
-        }
-        ApplyBinding => {
-            let index = g.pending.control_index;
-            if std::mem::take(&mut g.key_pressed) {
-                g.state.input |= 1 << index;
-                snapshot!(g, a = g.state.input);
-                g.cycles += 13;
-            } else {
-                g.cycles += 5;
-            }
-            #[cfg(test)]
-            {
-                g.c = false;
-                g.state.input_mask = g.nz(2 << index);
-                g.transition(CONTROL_RETURNS[index], 0);
-            }
-            g.cycles += 11;
-            g.pending.control_index += 1;
-            if g.pending.control_index < g.state.bindings.len() {
-                return poll_control(g);
-            }
-            g.pending.control_index = 0;
-            let next = if std::mem::take(&mut g.pending.paused) {
-                CheckUnpause
-            } else {
-                Move
-            };
-            g.transition(next, 6)
-        }
-        _ => unreachable!(),
+pub(super) fn display_bindings(g: &mut Game, phase: Phase) -> Phase {
+    let show = phase == ShowBindings;
+    draw_caption(
+        g,
+        #[cfg(test)]
+        if show { 2974 } else { 2313 },
+        if show {
+            Caption::Keys
+        } else {
+            Caption::Selection
+        },
+    );
+    g.request = Request::KeyTable;
+    snapshot!(g, a = 172, x = 0, y = g.nz(255));
+    await_host(
+        g,
+        KeyboardRequest,
+        if show { ListBindings } else { BeginBinding },
+        if show { 25 } else { 22 },
+    )
+}
+
+pub(super) fn list_bindings(g: &mut Game) -> Phase {
+    show_bindings(g);
+    g.transition(KeyInstructions, 0)
+}
+
+pub(super) fn begin_binding(g: &mut Game) -> Phase {
+    #[cfg(test)]
+    {
+        g.state.source = 0x8000u16.to_le_bytes();
     }
+    #[cfg(test)]
+    {
+        g.state.input = Controls::default();
+        g.state.score.digits[0] = 84;
+    }
+    draw_caption(
+        g,
+        #[cfg(test)]
+        2341,
+        KEY_PROMPTS[0].1,
+    );
+    g.cycles += 26;
+    AskUp
+}
+
+pub(super) fn begin_key_selection(g: &mut Game) -> Phase {
+    start_binding(g, 0)
+}
+
+pub(super) fn scan_modifier(g: &mut Game, phase: Phase) -> Phase {
+    g.request = Request::Modifier(u8::from(phase == ScanControl));
+    snapshot!(
+        g,
+        a = 121,
+        x = g.nz(if phase == ScanShift { 128 } else { 129 })
+    );
+    await_host(
+        g,
+        KeyboardRequest,
+        if phase == ScanShift {
+            CheckShift
+        } else {
+            CheckControl
+        },
+        10,
+    )
+}
+
+pub(super) fn check_modifier(g: &mut Game, phase: Phase) -> Phase {
+    snapshot!(g, a = g.nz(g.x));
+    if !std::mem::take(&mut g.key_pressed) {
+        g.cycles += 5;
+        return if phase == CheckShift {
+            ScanControl
+        } else {
+            ScanKeyboard
+        };
+    }
+    let code = u8::from(phase == CheckControl);
+    g.scanned_key = Some(code);
+    snapshot!(g, x = g.nz(code));
+    g.cycles += 9;
+    ValidateBinding
+}
+
+pub(super) fn scan_keyboard(g: &mut Game) -> Phase {
+    g.request = Request::FirstKey;
+    snapshot!(g, a = g.nz(122));
+    await_host(g, KeyboardRequest, CheckKeyboard, 8)
+}
+
+pub(super) fn check_keyboard(g: &mut Game) -> Phase {
+    snapshot!(g, c = g.x == 255);
+    let empty = g.scanned_key.is_none();
+    g.cycles += 4 + u64::from(empty);
+    if empty { ScanShift } else { ValidateBinding }
+}
+
+pub(super) fn reject_binding(g: &mut Game) -> Phase {
+    g.emit(
+        #[cfg(test)]
+        2512,
+        7,
+    );
+    g.cycles += 11;
+    ScanShift
+}
+
+pub(super) fn poll_resume(g: &mut Game) -> Phase {
+    poll_key(g, 171, CheckResume)
+}
+
+pub(super) fn check_pause_key(g: &mut Game, phase: Phase) -> Phase {
+    snapshot!(g, c = true);
+    if !std::mem::take(&mut g.key_pressed) {
+        g.cycles += 5;
+        return if phase == CheckPause {
+            ReadControls
+        } else {
+            PollWhilePaused
+        };
+    }
+    g.cycles += 4;
+    match phase {
+        CheckPause => PollResume,
+        CheckResume => poll_key(g, 143, CheckQuit),
+        _ => {
+            snapshot!(g, a = g.nz(128));
+            g.state.input = Controls::QUIT;
+            g.transition(Move, 11)
+        }
+    }
+}
+
+pub(super) fn poll_while_paused(g: &mut Game) -> Phase {
+    g.pending.paused = true;
+    #[cfg(test)]
+    g.trace_call(CheckUnpause);
+    g.cycles += 6;
+    ReadControls
+}
+
+pub(super) fn check_unpause(g: &mut Game) -> Phase {
+    g.cycles += 5;
+    if g.state.input.idle() {
+        g.cycles += 1;
+        PollResume
+    } else {
+        ReadControls
+    }
+}
+
+pub(super) fn read_controls(g: &mut Game) -> Phase {
+    g.state.input = Controls::default();
+    g.cycles += 10;
+    poll_control(g)
+}
+
+pub(super) fn apply_binding(g: &mut Game) -> Phase {
+    let index = g.pending.control_index;
+    if std::mem::take(&mut g.key_pressed) {
+        g.state.input.press(index);
+        snapshot!(g, a = g.state.input.0);
+        g.cycles += 13;
+    } else {
+        g.cycles += 5;
+    }
+    #[cfg(test)]
+    {
+        g.c = false;
+        g.state.input_mask = g.nz(2 << index);
+        g.transition(CONTROL_RETURNS[index], 0);
+    }
+    g.cycles += 11;
+    g.pending.control_index += 1;
+    if g.pending.control_index < g.state.bindings.len() {
+        return poll_control(g);
+    }
+    g.pending.control_index = 0;
+    let next = if std::mem::take(&mut g.pending.paused) {
+        CheckUnpause
+    } else {
+        Move
+    };
+    g.transition(next, 6)
 }
 
 #[cfg(test)]
@@ -214,14 +226,14 @@ fn start_binding(g: &mut Game, index: usize) -> Phase {
 }
 
 // The reserved key is checked after the previously accepted bindings.
-fn validate_binding(g: &mut Game) -> Phase {
+pub(super) fn validate_binding(g: &mut Game) -> Phase {
     let code = g.scanned_key.take().expect("key selected for binding");
     let count = g.pending.prompt_index;
     #[cfg(test)]
     {
         g.state.index = code;
         g.state.value = !code;
-        g.y = g.state.input;
+        g.y = g.state.input.0;
         g.state.work.copy_from_slice(&[code & 15, code & 240, 0, 0]);
     }
     g.cycles += 35;
@@ -266,10 +278,10 @@ fn validate_binding(g: &mut Game) -> Phase {
     g.cycles += if same_column { 26 } else { 21 };
     #[cfg(test)]
     {
-        g.state.input += 1;
-        g.y = g.state.input;
+        g.state.input.0 += 1;
+        g.y = g.state.input.0;
         g.a = g.x;
-        g.state.score.digits[usize::from(g.state.input)] = g.state.index;
+        g.state.score.digits[usize::from(g.state.input.0)] = g.state.index;
     }
     key_label(g, code);
     #[cfg(test)]

@@ -52,7 +52,7 @@ pub(super) fn reset_state(g: &mut Game) {
         g.state.duck_free = difficulty != 0;
     }
     g.state.last_hen = if difficulty < 4 { 8 } else { 5 };
-    g.state.update_slot = 0;
+    g.state.schedule = Default::default();
     g.state.hen_index = 0;
     g.state.extra_life = Default::default();
     g.state.dead = 0;

@@ -8,23 +8,15 @@ use super::scores::add_score;
 use super::timing;
 use super::{Pickup, Tile};
 
-const RIGHT: u8 = 1;
-const LEFT: u8 = 2;
-const DOWN: u8 = 4;
-const UP: u8 = 8;
-const JUMP: u8 = 16;
-
 // Positions and deltas wrap like the BBC's bytes. Cycles drive the frame
 // clock and sound offsets, including branches that cross a page boundary.
 pub(super) fn move_player(g: &mut Game) -> Phase {
     let keys = g.state.input;
-    let pressed = |mask| i8::from(keys & mask != 0);
-    g.state.dx = pressed(RIGHT) - pressed(LEFT);
-    g.state.dy = 2 * (pressed(UP) - pressed(DOWN));
+    (g.state.dx, g.state.dy) = keys.movement();
     let action = g.state.action();
-    g.cycles += timing::player_input(action, keys & (RIGHT | LEFT | DOWN | UP));
+    g.cycles += timing::player_input(action, keys.directions());
     let can_jump = matches!(action, Action::Walk | Action::Climb | Action::Ride);
-    if can_jump && keys & JUMP != 0 {
+    if can_jump && keys.jump() {
         g.state.age = 0;
         g.state.set_action(Action::Jump);
         g.state.drift = g.state.dx;

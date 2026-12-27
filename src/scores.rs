@@ -10,9 +10,9 @@ pub fn parse(text: &str) -> Option<HighScores> {
     if lines.next()? != "[HighScores]" {
         return None;
     }
-    let mut scores = [b' '; 160];
+    let mut scores = HighScores::default();
     let mut previous = "99999999";
-    for (index, row) in scores.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+    for (index, row) in scores.iter_mut().enumerate() {
         let (rank, entry) = lines.next()?.split_once('=')?;
         let (digits, name) = entry.split_once(',')?;
         if rank.parse::<usize>().ok()? != index + 1
@@ -25,10 +25,11 @@ pub fn parse(text: &str) -> Option<HighScores> {
             return None;
         }
         previous = digits;
-        for (dst, digit) in row.iter_mut().zip(digits.bytes()) {
+        for (dst, digit) in row.score.digits.iter_mut().zip(digits.bytes()) {
             *dst = digit - b'0';
         }
-        row[8..8 + name.len()].copy_from_slice(name.as_bytes());
+        row.name.fill(b' ');
+        row.name[..name.len()].copy_from_slice(name.as_bytes());
     }
     lines.next().is_none().then_some(scores)
 }
@@ -47,12 +48,14 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
 
 pub fn encode(scores: &HighScores) -> io::Result<String> {
     let mut text = String::from("[HighScores]\n");
-    for (index, row) in scores.as_chunks::<16>().0.iter().enumerate() {
+    for (index, row) in scores.iter().enumerate() {
         text.push_str(&(index + 1).to_string());
         text.push('=');
-        text.extend(row[..8].iter().map(|d| char::from(b'0' + d)));
+        text.extend(row.score.digits.iter().map(|d| char::from(b'0' + d)));
         text.push(',');
-        let name = std::str::from_utf8(&row[8..]).unwrap().trim_end();
+        let name = std::str::from_utf8(&row.name)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+            .trim_end();
         text.push_str(name);
         text.push('\n');
     }
@@ -100,7 +103,7 @@ fn score_survives_restart() {
     game.name = Some("NICK,A&F".into());
     game.step();
     let table = *game.take_completed_scores().unwrap();
-    assert_eq!(&table[8..16], b"NICK,A&F");
+    assert_eq!(&table[0].name, b"NICK,A&F");
     assert!(game.take_completed_scores().is_none());
     save(&path, &table).unwrap();
     save(&path, &table).unwrap();

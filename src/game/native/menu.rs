@@ -10,295 +10,311 @@ use super::stages::{draw_level, draw_title, initialise_players, instructions, ti
 
 // Boot, player selection and attract-mode screens. OS key scans may
 // yield to the host, so resume at the exact poll following each wait.
-pub(super) fn menu(g: &mut Game, phase: Phase) -> Phase {
+pub(super) fn boot(g: &mut Game) -> Phase {
+    #[cfg(test)]
+    g.trace_call(Attract);
+    g.cycles += 6;
+    snapshot!(g, a = 140, x = 12, y = g.nz(0));
+    await_host(g, KeyboardRequest, Configured, 12)
+}
+
+pub(super) fn initialise(g: &mut Game) -> Phase {
+    #[cfg(test)]
+    let mut calls = [11033, 11038, 11043, 11048].into_iter();
+    for byte in [22, 2, 5, 5] {
+        #[cfg(test)]
+        let call = calls.next().unwrap();
+        g.emit(
+            #[cfg(test)]
+            call,
+            byte,
+        );
+    }
+    g.state.bindings.copy_from_slice(&[152, 153, 158, 190, 157]);
+    traced!(11071, seed_scores(g));
+    g.cycles += 63;
+    FirstEnvelope
+}
+
+pub(super) fn configure_envelopes(g: &mut Game) -> Phase {
+    // Audio uses preconfigured envelopes. Preserve the cost of all three writes.
+    #[cfg(test)]
+    for (x, next) in [
+        (209, SecondEnvelope),
+        (223, ThirdEnvelope),
+        (237, SetPalette),
+    ] {
+        g.x = x;
+        g.y = 47;
+        g.a = g.nz(8);
+        g.call(next.address() - 1);
+        g.resume();
+    }
+    g.cycles += 36;
+    SetPalette
+}
+
+pub(super) fn set_palette(g: &mut Game) -> Phase {
+    for i in (0..16).rev() {
+        g.state.palette = [i as u8, PALETTE[i]];
+        draw_caption(
+            g,
+            #[cfg(test)]
+            11120,
+            Caption::Palette,
+        );
+    }
+    #[cfg(test)]
+    {
+        g.state.index = 255;
+    }
+    #[cfg(test)]
+    g.nz(g.state.index);
+    g.transition(Attract, 538)
+}
+
+pub(super) fn choose_players(g: &mut Game) -> Phase {
+    #[cfg(test)]
+    g.trace_call(AnnouncePlayer);
+    g.cycles += 6;
+    draw_caption(
+        g,
+        #[cfg(test)]
+        11155,
+        Caption::PlayerCount,
+    );
+    g.cycles += 10;
+    StartTimeout
+}
+
+pub(super) fn start_timeout(g: &mut Game) -> Phase {
+    g.player_polls = 25600;
+    #[cfg(test)]
+    {
+        g.state.work[0] = 0;
+        g.state.work[1] = 100;
+    }
+    g.cycles += 10;
+    PollPlayers
+}
+
+pub(super) fn poll_players(g: &mut Game) -> Phase {
+    poll_key(g, 207, OnePlayer)
+}
+
+pub(super) fn check_player_count(g: &mut Game, phase: Phase) -> Phase {
+    snapshot!(g, c = true);
+    let (number, following) = match phase {
+        OnePlayer => (1, Some((206, TwoPlayers))),
+        TwoPlayers => (2, Some((238, ThreePlayers))),
+        ThreePlayers => (3, Some((237, FourPlayers))),
+        _ => (4, None),
+    };
+    if std::mem::take(&mut g.key_pressed) {
+        g.player_polls = 0;
+        g.state.player_count = number;
+        g.state.active_players = number;
+        snapshot!(g, c = false, a = g.nz(48 + number));
+        g.emit(
+            #[cfg(test)]
+            11258,
+            48 + number,
+        );
+        g.cycles += 25;
+        return wait(g, 5, StartPlayers);
+    }
+    g.cycles += 5;
+    if let Some((key, next)) = following {
+        return poll_key(g, key, next);
+    }
+    g.player_polls -= 1;
+    g.cycles += if g.player_polls.is_multiple_of(256) {
+        14
+    } else {
+        7
+    };
+    #[cfg(test)]
+    {
+        g.state.work[0] = g.player_polls as u8;
+        g.state.work[1] = g.player_polls.div_ceil(256) as u8;
+    }
+    if g.player_polls != 0 {
+        g.cycles += 1;
+        return PollPlayers;
+    }
+    let _discarded = g.transition(AnnouncePlayer, 0);
+    #[cfg(test)]
+    let high = ((_discarded.address() - 1) >> 8) as u8;
+    snapshot!(g, a = g.nz(high));
+    g.cycles += 11;
+    Attract
+}
+
+pub(super) fn start_players(g: &mut Game) -> Phase {
+    initialise_players(g);
+    g.transition(AnnouncePlayer, 0)
+}
+
+pub(super) fn attract(g: &mut Game) -> Phase {
+    #[cfg(test)]
+    g.trace_call(ChoosePlayers);
+    g.cycles += 6;
+    #[cfg(test)]
+    {
+        g.state.menu_depth = g.sp;
+    }
+    traced!(11380, title_screen(g));
+    g.cycles += 11;
+    HighScores
+}
+
+pub(super) fn display_high_scores(g: &mut Game) -> Phase {
+    g.emit(
+        #[cfg(test)]
+        11385,
+        16,
+    );
+    traced!(11388, draw_title(g));
+    traced!(11391, show_scores(g));
+    g.cycles += 20;
+    ScoreInstructions
+}
+
+pub(super) fn show_instructions(g: &mut Game, phase: Phase) -> Phase {
+    traced!(
+        if phase == ScoreInstructions {
+            11394
+        } else {
+            11433
+        },
+        instructions(g)
+    );
+    snapshot!(g, a = g.nz(30));
+    g.attract_wait = 30;
+    #[cfg(test)]
+    {
+        g.state.counter = 30;
+    }
+    let next = if phase == ScoreInstructions {
+        ScoreWait
+    } else {
+        KeyWait
+    };
+    wait_for_menu_input(g, next, 17)
+}
+
+pub(super) fn begin_demo(g: &mut Game, phase: Phase) -> Phase {
+    snapshot!(g, a = g.nz(20));
+    g.attract_wait = 20;
+    #[cfg(test)]
+    {
+        g.state.counter = 20;
+    }
+    let next = if phase == ScoreDemo {
+        ScoreDemoWait
+    } else {
+        KeyDemoWait
+    };
+    wait_for_menu_input(g, next, 11)
+}
+
+pub(super) fn wait_for_start(g: &mut Game, phase: Phase) -> Phase {
+    g.attract_wait -= 1;
+    #[cfg(test)]
+    {
+        g.state.counter = g.attract_wait;
+    }
+    #[cfg(test)]
+    g.nz(g.state.counter);
+    if g.attract_wait != 0 {
+        return wait_for_menu_input(g, phase, 14);
+    }
     match phase {
-        Boot => {
-            #[cfg(test)]
-            g.trace_call(Attract);
-            g.cycles += 6;
-            snapshot!(g, a = 140, x = 12, y = g.nz(0));
-            await_host(g, KeyboardRequest, Configured, 12)
-        }
-        Initialise => {
-            #[cfg(test)]
-            let mut calls = [11033, 11038, 11043, 11048].into_iter();
-            for byte in [22, 2, 5, 5] {
-                #[cfg(test)]
-                let call = calls.next().unwrap();
-                g.emit(
-                    #[cfg(test)]
-                    call,
-                    byte,
-                );
-            }
-            g.state.bindings.copy_from_slice(&[152, 153, 158, 190, 157]);
-            traced!(11071, seed_scores(g));
-            g.cycles += 63;
-            FirstEnvelope
-        }
-        FirstEnvelope => {
-            // Audio uses preconfigured envelopes. Preserve the cost of all three writes.
-            #[cfg(test)]
-            for (x, next) in [
-                (209, SecondEnvelope),
-                (223, ThirdEnvelope),
-                (237, SetPalette),
-            ] {
-                g.x = x;
-                g.y = 47;
-                g.a = g.nz(8);
-                g.call(next.address() - 1);
-                g.resume();
-            }
-            g.cycles += 36;
-            SetPalette
-        }
-        SetPalette => {
-            for i in (0..16).rev() {
-                g.state.palette = [i as u8, PALETTE[i]];
-                draw_caption(
-                    g,
-                    #[cfg(test)]
-                    11120,
-                    Caption::Palette,
-                );
-            }
-            #[cfg(test)]
-            {
-                g.state.index = 255;
-            }
-            #[cfg(test)]
-            g.nz(g.state.index);
-            g.transition(Attract, 538)
-        }
-        ChoosePlayers => {
-            #[cfg(test)]
-            g.trace_call(AnnouncePlayer);
-            g.cycles += 6;
-            draw_caption(
-                g,
-                #[cfg(test)]
-                11155,
-                Caption::PlayerCount,
-            );
-            g.cycles += 10;
-            StartTimeout
-        }
-        StartTimeout => {
-            g.player_polls = 25600;
-            #[cfg(test)]
-            {
-                g.state.work[0] = 0;
-                g.state.work[1] = 100;
-            }
-            g.cycles += 10;
-            PollPlayers
-        }
-        PollPlayers => poll_key(g, 207, OnePlayer),
-        OnePlayer | TwoPlayers | ThreePlayers | FourPlayers => {
-            snapshot!(g, c = true);
-            let (number, following) = match phase {
-                OnePlayer => (1, Some((206, TwoPlayers))),
-                TwoPlayers => (2, Some((238, ThreePlayers))),
-                ThreePlayers => (3, Some((237, FourPlayers))),
-                _ => (4, None),
-            };
-            if std::mem::take(&mut g.key_pressed) {
-                g.player_polls = 0;
-                g.state.player_count = number;
-                g.state.active_players = number;
-                snapshot!(g, c = false, a = g.nz(48 + number));
-                g.emit(
-                    #[cfg(test)]
-                    11258,
-                    48 + number,
-                );
-                g.cycles += 25;
-                return wait(g, 5, StartPlayers);
-            }
-            g.cycles += 5;
-            if let Some((key, next)) = following {
-                return poll_key(g, key, next);
-            }
-            g.player_polls -= 1;
-            g.cycles += if g.player_polls.is_multiple_of(256) {
-                14
-            } else {
-                7
-            };
-            #[cfg(test)]
-            {
-                g.state.work[0] = g.player_polls as u8;
-                g.state.work[1] = g.player_polls.div_ceil(256) as u8;
-            }
-            if g.player_polls != 0 {
-                g.cycles += 1;
-                return PollPlayers;
-            }
-            let _discarded = g.transition(AnnouncePlayer, 0);
-            #[cfg(test)]
-            let high = ((_discarded.address() - 1) >> 8) as u8;
-            snapshot!(g, a = g.nz(high));
-            g.cycles += 11;
-            Attract
-        }
-        StartPlayers => {
-            initialise_players(g);
-            g.transition(AnnouncePlayer, 0)
-        }
-        Attract => {
-            #[cfg(test)]
-            g.trace_call(ChoosePlayers);
-            g.cycles += 6;
-            #[cfg(test)]
-            {
-                g.state.menu_depth = g.sp;
-            }
-            traced!(11380, title_screen(g));
-            g.cycles += 11;
-            HighScores
-        }
-        HighScores => {
+        ScoreDemoWait => {
             g.emit(
                 #[cfg(test)]
-                11385,
+                11424,
                 16,
             );
-            traced!(11388, draw_title(g));
-            traced!(11391, show_scores(g));
-            g.cycles += 20;
-            ScoreInstructions
-        }
-        ScoreInstructions | KeyInstructions => {
-            traced!(
-                if phase == ScoreInstructions {
-                    11394
-                } else {
-                    11433
-                },
-                instructions(g)
-            );
-            snapshot!(g, a = g.nz(30));
-            g.attract_wait = 30;
+            traced!(11427, draw_title(g));
             #[cfg(test)]
-            {
-                g.state.counter = 30;
-            }
-            let next = if phase == ScoreInstructions {
-                ScoreWait
-            } else {
-                KeyWait
-            };
-            wait_for_menu_input(g, next, 17)
+            g.trace_call(KeyInstructions);
+            g.cycles += 27;
+            ShowBindings
         }
-        ScoreDemo | KeyDemo => {
-            snapshot!(g, a = g.nz(20));
-            g.attract_wait = 20;
-            #[cfg(test)]
-            {
-                g.state.counter = 20;
-            }
-            let next = if phase == ScoreDemo {
-                ScoreDemoWait
-            } else {
-                KeyDemoWait
-            };
-            wait_for_menu_input(g, next, 11)
-        }
-        ScoreWait | ScoreDemoWait | KeyWait | KeyDemoWait => {
-            g.attract_wait -= 1;
-            #[cfg(test)]
-            {
-                g.state.counter = g.attract_wait;
-            }
-            #[cfg(test)]
-            g.nz(g.state.counter);
-            if g.attract_wait != 0 {
-                return wait_for_menu_input(g, phase, 14);
-            }
-            match phase {
-                ScoreDemoWait => {
-                    g.emit(
-                        #[cfg(test)]
-                        11424,
-                        16,
-                    );
-                    traced!(11427, draw_title(g));
-                    #[cfg(test)]
-                    g.trace_call(KeyInstructions);
-                    g.cycles += 27;
-                    ShowBindings
-                }
-                KeyDemoWait => {
-                    g.cycles += 10;
-                    HighScores
-                }
-                _ => {
-                    let next = if phase == ScoreWait {
-                        ScoreDemo
-                    } else {
-                        KeyDemo
-                    };
-                    g.pending.demo = Some(next);
-                    #[cfg(test)]
-                    g.trace_call(next);
-                    g.cycles += 13;
-                    Demo
-                }
-            }
-        }
-        Demo => {
-            g.state.level = traced!(11464, random_byte(g)) & 7;
-            g.state.layout = g.state.level;
-            traced!(11475, draw_level(g));
-            let next = EndDemo;
-            g.pending.spawn = Some(next);
-            #[cfg(test)]
-            g.trace_call(next);
-            g.cycles += 29;
-            Spawn
-        }
-        CheckStart => {
-            snapshot!(g, c = true);
-            if !std::mem::take(&mut g.key_pressed) {
-                g.cycles += 5;
-                return poll_key(g, 185, CheckRedefine);
-            }
-            g.attract_wait = 0;
-            g.exit_attract_mode();
-            g.transition(ChoosePlayers, 15)
-        }
-        CheckRedefine => {
-            snapshot!(g, c = true);
-            if !std::mem::take(&mut g.key_pressed) {
-                #[cfg(test)]
-                g.nz(0);
-                return g.transition(StartDelay, 10);
-            }
-            g.attract_wait = 0;
-            g.exit_attract_mode();
-            #[cfg(test)]
-            g.trace_call(RestartTitle);
-            g.cycles += 16;
-            Redefine
-        }
-        RestartTitle => {
-            g.cycles += 3;
+        KeyDemoWait => {
+            g.cycles += 10;
             HighScores
         }
-        MenuInput => {
+        _ => {
+            let next = if phase == ScoreWait {
+                ScoreDemo
+            } else {
+                KeyDemo
+            };
+            g.pending.demo = Some(next);
             #[cfg(test)]
-            g.trace_call(StartDelay);
-            g.cycles += 6;
-            poll_key(g, 174, CheckStart)
+            g.trace_call(next);
+            g.cycles += 13;
+            Demo
         }
-        StartDelay => {
-            snapshot!(g, x = 0, y = g.nz(0));
-            g.cycles += 4;
-            MenuDelay
-        }
-        _ => unreachable!(),
     }
+}
+
+pub(super) fn demo(g: &mut Game) -> Phase {
+    g.state.level = traced!(11464, random_byte(g)) & 7;
+    g.state.layout = g.state.level;
+    traced!(11475, draw_level(g));
+    let next = EndDemo;
+    g.pending.spawn = Some(next);
+    #[cfg(test)]
+    g.trace_call(next);
+    g.cycles += 29;
+    Spawn
+}
+
+pub(super) fn check_start(g: &mut Game) -> Phase {
+    snapshot!(g, c = true);
+    if !std::mem::take(&mut g.key_pressed) {
+        g.cycles += 5;
+        return poll_key(g, 185, CheckRedefine);
+    }
+    g.attract_wait = 0;
+    g.exit_attract_mode();
+    g.transition(ChoosePlayers, 15)
+}
+
+pub(super) fn check_redefine(g: &mut Game) -> Phase {
+    snapshot!(g, c = true);
+    if !std::mem::take(&mut g.key_pressed) {
+        #[cfg(test)]
+        g.nz(0);
+        return g.transition(StartDelay, 10);
+    }
+    g.attract_wait = 0;
+    g.exit_attract_mode();
+    #[cfg(test)]
+    g.trace_call(RestartTitle);
+    g.cycles += 16;
+    Redefine
+}
+
+pub(super) fn restart_title(g: &mut Game) -> Phase {
+    g.cycles += 3;
+    HighScores
+}
+
+pub(super) fn menu_input(g: &mut Game) -> Phase {
+    #[cfg(test)]
+    g.trace_call(StartDelay);
+    g.cycles += 6;
+    poll_key(g, 174, CheckStart)
+}
+
+pub(super) fn start_delay(g: &mut Game) -> Phase {
+    snapshot!(g, x = 0, y = g.nz(0));
+    g.cycles += 4;
+    MenuDelay
 }
 
 fn wait_for_menu_input(g: &mut Game, screen: Phase, cycles: u64) -> Phase {

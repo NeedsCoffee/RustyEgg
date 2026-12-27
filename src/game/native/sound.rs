@@ -5,55 +5,50 @@ use super::Note;
 use super::Phase::{self, *};
 use super::requests::sound;
 
-pub(super) fn run_sound(g: &mut Game, phase: Phase) -> Phase {
-    match phase {
-        DeathSound | NextNote => {
-            if phase == DeathSound {
-                #[cfg(test)]
-                {
-                    g.state.source = 0x2fb0u16.to_le_bytes();
-                    g.state.value = 0;
-                }
-                g.death_remaining = DEATH_NOTES.len() as u8;
-                #[cfg(test)]
-                {
-                    g.state.counter = g.death_remaining;
-                }
-                g.cycles += 19;
-            } else {
-                g.death_remaining -= 1;
-                #[cfg(test)]
-                {
-                    g.state.counter = g.death_remaining;
-                }
-                if g.death_remaining == 0 {
-                    #[cfg(test)]
-                    g.nz(0);
-                    return g.transition(LoseLife, 13);
-                }
-                g.cycles += 8;
-            }
-            let [pitch, duration] = DEATH_NOTES[DEATH_NOTES.len() - usize::from(g.death_remaining)];
-            #[cfg(test)]
-            {
-                g.state.death_note[4] = pitch;
-                g.state.death_note[6] = duration;
-                g.state.value += 2;
-            }
-            g.cycles += 28;
-            sound(
-                g,
-                Note {
-                    channel: 3,
-                    envelope: 2,
-                    pitch,
-                    duration,
-                },
-                NextNote,
-            )
+pub(super) fn play_death_note(g: &mut Game, phase: Phase) -> Phase {
+    if phase == DeathSound {
+        #[cfg(test)]
+        {
+            g.state.source = 0x2fb0u16.to_le_bytes();
+            g.state.value = 0;
         }
-        _ => unreachable!(),
+        g.death_remaining = DEATH_NOTES.len() as u8;
+        #[cfg(test)]
+        {
+            g.state.counter = g.death_remaining;
+        }
+        g.cycles += 19;
+    } else {
+        g.death_remaining -= 1;
+        #[cfg(test)]
+        {
+            g.state.counter = g.death_remaining;
+        }
+        if g.death_remaining == 0 {
+            #[cfg(test)]
+            g.nz(0);
+            return g.transition(LoseLife, 13);
+        }
+        g.cycles += 8;
     }
+    let [pitch, duration] = DEATH_NOTES[DEATH_NOTES.len() - usize::from(g.death_remaining)];
+    #[cfg(test)]
+    {
+        g.state.death_note[4] = pitch;
+        g.state.death_note[6] = duration;
+        g.state.value += 2;
+    }
+    g.cycles += 28;
+    sound(
+        g,
+        Note {
+            channel: 3,
+            envelope: 2,
+            pitch,
+            duration,
+        },
+        NextNote,
+    )
 }
 
 pub(super) fn movement_sound(g: &mut Game) -> Phase {
@@ -61,8 +56,8 @@ pub(super) fn movement_sound(g: &mut Game) -> Phase {
     if g.state.dx == 0 && g.state.dy == 0 {
         return g.transition(UpdateActors, 14);
     }
-    snapshot!(g, a = g.nz(g.state.update_slot & 1));
-    if g.state.update_slot & 1 != 0 {
+    snapshot!(g, a = g.nz(g.state.schedule.0 & 1));
+    if !g.state.schedule.footstep_due() {
         return g.transition(UpdateActors, 22);
     }
     let age = g.state.age;

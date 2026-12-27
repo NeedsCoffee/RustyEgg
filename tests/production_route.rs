@@ -23,12 +23,12 @@ fn production_route() {
         g.step();
         record(&mut hash, &(g.ticks as u32).to_le_bytes());
         record(&mut hash, &g.step_ms.to_le_bytes());
-        record(&mut hash, &(g.sound_offsets.len() as u32).to_le_bytes());
-        for offset in &g.sound_offsets {
-            record(&mut hash, &offset.to_le_bytes());
+        record(&mut hash, &(g.sounds[before..].len() as u32).to_le_bytes());
+        for event in &g.sounds[before..] {
+            record(&mut hash, &event.offset_ms.to_le_bytes());
         }
-        for note in &g.sounds[before..] {
-            record(&mut hash, note);
+        for event in &g.sounds[before..] {
+            record(&mut hash, &event.note.command());
         }
         record(&mut hash, g.screen());
         if g.ticks == route.len() + 1 {

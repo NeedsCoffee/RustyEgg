@@ -12,144 +12,154 @@ use super::select_sprite;
 use super::sprite::xor_sprite;
 use super::stages::{draw_level, draw_life};
 
-pub(super) fn run_round(g: &mut Game, phase: Phase) -> Phase {
-    match phase {
-        AnnouncePlayer => {
-            draw_caption(
-                g,
-                #[cfg(test)]
-                10682,
-                Caption::GetReady,
-            );
-            draw_caption(
-                g,
-                #[cfg(test)]
-                10689,
-                Caption::Player,
-            );
-            show_player_number(
-                g,
-                #[cfg(test)]
-                10697,
-            );
-            g.cycles += 33;
-            Ready
-        }
-        Ready => wait(g, 20, StartLevel),
-        StartLevel => {
-            traced!(10705, reset_state(g));
-            traced!(10708, draw_level(g));
-            let next = ClearEscape;
-            g.pending.spawn = Some(next);
-            #[cfg(test)]
-            g.trace_call(next);
-            g.cycles += 18;
-            Spawn
-        }
-        ClearEscape | ClearGameOver => {
-            snapshot!(g, a = g.nz(124));
-            await_host(
-                g,
-                KeyboardRequest,
-                if phase == ClearEscape {
-                    Input
-                } else {
-                    EnterScore
-                },
-                8,
-            )
-        }
-        NextLevel => {
-            g.state.level = g.state.level.wrapping_add(1);
-            traced!(10804, save_player(g));
-            traced!(10807, init_player(g));
-            traced!(10810, load_player(g));
-            g.cycles += 26;
-            StartLevel
-        }
-        Death => {
-            traced!(10816, save_player(g));
-            snapshot!(g, x = 176, y = 47);
-            #[cfg(test)]
-            g.trace_call(LoseLife);
-            g.cycles += 16;
-            DeathSound
-        }
-        LoseLife => {
-            let lives = g.state.active_lives_mut();
-            *lives = lives.wrapping_sub(1);
-            if *lives != 0 {
-                g.cycles += 12;
-                return NextPlayer;
-            }
-            draw_caption(
-                g,
-                #[cfg(test)]
-                10836,
-                Caption::GameOver,
-            );
-            draw_caption(
-                g,
-                #[cfg(test)]
-                10843,
-                Caption::Player,
-            );
-            show_player_number(
-                g,
-                #[cfg(test)]
-                10851,
-            );
-            g.cycles += 44;
-            wait(g, 10, ClearGameOver)
-        }
-        EnterScore => {
-            #[cfg(test)]
-            g.trace_call(ShowRanking);
-            g.cycles += 6;
-            RankScore
-        }
-        ShowRanking => wait(g, 5, RetirePlayer),
-        RetirePlayer => {
-            g.state.active_players -= 1;
-            if g.state.active_players == 0 {
-                g.cycles += 11;
-                Attract
-            } else {
-                g.cycles += 7;
-                NextPlayer
-            }
-        }
-        NextPlayer => {
-            let next = (g.state.player + 1) & 3;
-            g.state.player = next;
-            if next >= g.state.player_count {
-                g.cycles += 18;
-                return NextPlayer;
-            }
-            if g.state.lives(next) == 0 {
-                g.cycles += 26;
-                return NextPlayer;
-            }
-            traced!(10893, load_player(g));
-            g.cycles += 34;
-            AnnouncePlayer
-        }
-        PlacePlayer => {
-            g.state.x = 60;
-            g.state.y = 32;
-            g.state.sprite = 6;
-            snapshot!(g, a = 6);
-            traced!(12090, draw_player(g));
-            [g.state.tile_x, g.state.tile_y] = [7, 2];
-            [g.state.offset_x, g.state.offset_y] = [7, 0];
-            g.state.set_action(Action::Walk);
-            g.state.facing = 1;
-            traced!(12113, draw_life(g));
-            let next = g.pending.spawn.take().expect("spawn destination");
-            g.transition(next, 59)
-        }
-        _ => unreachable!(),
+pub(super) fn announce_player(g: &mut Game) -> Phase {
+    draw_caption(
+        g,
+        #[cfg(test)]
+        10682,
+        Caption::GetReady,
+    );
+    draw_caption(
+        g,
+        #[cfg(test)]
+        10689,
+        Caption::Player,
+    );
+    show_player_number(
+        g,
+        #[cfg(test)]
+        10697,
+    );
+    g.cycles += 33;
+    Ready
+}
+
+pub(super) fn ready(g: &mut Game) -> Phase {
+    wait(g, 20, StartLevel)
+}
+
+pub(super) fn start_level(g: &mut Game) -> Phase {
+    traced!(10705, reset_state(g));
+    traced!(10708, draw_level(g));
+    let next = ClearEscape;
+    g.pending.spawn = Some(next);
+    #[cfg(test)]
+    g.trace_call(next);
+    g.cycles += 18;
+    Spawn
+}
+
+pub(super) fn clear_escape(g: &mut Game, phase: Phase) -> Phase {
+    snapshot!(g, a = g.nz(124));
+    await_host(
+        g,
+        KeyboardRequest,
+        if phase == ClearEscape {
+            Input
+        } else {
+            EnterScore
+        },
+        8,
+    )
+}
+
+pub(super) fn next_level(g: &mut Game) -> Phase {
+    g.state.level = g.state.level.wrapping_add(1);
+    traced!(10804, save_player(g));
+    traced!(10807, init_player(g));
+    traced!(10810, load_player(g));
+    g.cycles += 26;
+    StartLevel
+}
+
+pub(super) fn begin_death(g: &mut Game) -> Phase {
+    traced!(10816, save_player(g));
+    snapshot!(g, x = 176, y = 47);
+    #[cfg(test)]
+    g.trace_call(LoseLife);
+    g.cycles += 16;
+    DeathSound
+}
+
+pub(super) fn lose_life(g: &mut Game) -> Phase {
+    let lives = g.state.active_lives_mut();
+    *lives = lives.wrapping_sub(1);
+    if *lives != 0 {
+        g.cycles += 12;
+        return NextPlayer;
     }
+    draw_caption(
+        g,
+        #[cfg(test)]
+        10836,
+        Caption::GameOver,
+    );
+    draw_caption(
+        g,
+        #[cfg(test)]
+        10843,
+        Caption::Player,
+    );
+    show_player_number(
+        g,
+        #[cfg(test)]
+        10851,
+    );
+    g.cycles += 44;
+    wait(g, 10, ClearGameOver)
+}
+
+pub(super) fn enter_score(g: &mut Game) -> Phase {
+    #[cfg(test)]
+    g.trace_call(ShowRanking);
+    g.cycles += 6;
+    RankScore
+}
+
+pub(super) fn show_ranking(g: &mut Game) -> Phase {
+    wait(g, 5, RetirePlayer)
+}
+
+pub(super) fn retire_player(g: &mut Game) -> Phase {
+    g.state.active_players -= 1;
+    if g.state.active_players == 0 {
+        g.cycles += 11;
+        Attract
+    } else {
+        g.cycles += 7;
+        NextPlayer
+    }
+}
+
+pub(super) fn next_player(g: &mut Game) -> Phase {
+    let next = (g.state.player + 1) & 3;
+    g.state.player = next;
+    if next >= g.state.player_count {
+        g.cycles += 18;
+        return NextPlayer;
+    }
+    if g.state.lives(next) == 0 {
+        g.cycles += 26;
+        return NextPlayer;
+    }
+    traced!(10893, load_player(g));
+    g.cycles += 34;
+    AnnouncePlayer
+}
+
+pub(super) fn place_player(g: &mut Game) -> Phase {
+    g.state.x = 60;
+    g.state.y = 32;
+    g.state.sprite = 6;
+    snapshot!(g, a = 6);
+    traced!(12090, draw_player(g));
+    [g.state.tile_x, g.state.tile_y] = [7, 2];
+    [g.state.offset_x, g.state.offset_y] = [7, 0];
+    g.state.set_action(Action::Walk);
+    g.state.facing = 1;
+    traced!(12113, draw_life(g));
+    let next = g.pending.spawn.take().expect("spawn destination");
+    g.transition(next, 59)
 }
 
 pub(super) fn spawn(g: &mut Game) -> Phase {
@@ -198,7 +208,7 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
             Hen {
                 x: hen.col << 3,
                 y: (hen.row << 3).wrapping_add(20),
-                step: 0,
+                phase: super::HenPhase::Choose,
                 pose: 0,
                 direction: super::Direction::Right,
                 ..hen

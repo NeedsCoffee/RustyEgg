@@ -124,10 +124,10 @@ impl Session {
                 }
                 game.step();
 
-                for (note, offset) in game.sounds.drain(..).zip(&game.sound_offsets) {
+                for event in game.sounds.drain(..) {
                     commands.push(audio::Command::Sound(
-                        *simulation_ms + u64::from(*offset),
-                        note,
+                        *simulation_ms + u64::from(event.offset_ms),
+                        event.note,
                     ));
                 }
                 if started_playing {

@@ -1,6 +1,6 @@
 //! Variable BBC cycle costs that affect frame pacing and sound offsets.
 //! Keep timing independent of the order in which Rust evaluates the game rules.
-use super::{Action, Direction};
+use super::{Action, Direction, HenPhase};
 
 pub(super) fn player_input(action: Action, directions: u8) -> u64 {
     let dispatch = match action {
@@ -44,10 +44,10 @@ pub(super) fn hen_step(direction: Direction, changes_tile: bool) -> u64 {
     58 + travel + 6 * u64::from(changes_tile)
 }
 
-pub(super) fn hen_peck(direction: Direction, step: u8) -> u64 {
-    47 + u64::from(step != 0)
+pub(super) fn hen_peck(direction: Direction, phase: HenPhase) -> u64 {
+    47 + u64::from(phase != HenPhase::Choose)
         + 3 * u64::from(direction == Direction::Left)
-        + 3 * u64::from(step == 8)
+        + 3 * u64::from(phase == HenPhase::Peck)
 }
 
 pub(super) fn score_comparison(equal_digits: usize, qualifies: bool) -> u64 {
@@ -73,4 +73,8 @@ pub(super) fn direction_probe(direction: Direction, accessible: bool) -> u64 {
         (Direction::Right, false) => 2,
         (_, false) => 1,
     }
+}
+
+pub(super) fn countdown_digit(old: u8) -> u64 {
+    106 + 6 * u64::from(old == 0)
 }

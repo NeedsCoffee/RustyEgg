@@ -25,7 +25,8 @@ fn native_assets_match_source() {
     assert_eq!(assets::PALETTE, image[11133..11149]);
 }
 
-pub type HighScores = [u8; 160];
+pub use ranking::{Ranking, Score};
+pub type HighScores = [Ranking; 10];
 
 /// Mutable progress for the active player, without exposing the whole engine.
 pub struct PlayerProgress<'a> {
@@ -44,7 +45,6 @@ pub struct Game {
     cycles: u64,
     presentation: u64,
     pub step_ms: u16,
-    pub sound_offsets: Vec<u16>,
     first_update: bool,
     irq_delay_ms: u16,
     bonus_remainder: u64,
@@ -85,7 +85,7 @@ pub struct Game {
     menu_ticks: u16,
     pub keys: Vec<u8>,
     tone_queue: std::collections::VecDeque<u16>,
-    pub sounds: Vec<[u8; 8]>,
+    pub sounds: Vec<SoundEvent>,
     vdu: Vec<u8>,
     cursor: (usize, usize),
     ink: u8,
@@ -103,21 +103,41 @@ pub struct Game {
     pub ticks: usize,
 }
 mod assets;
+mod board;
+mod hen;
+mod input;
 mod native;
 mod phase;
+mod player;
+mod ranking;
+mod rng;
+mod schedule;
 mod state;
 use phase::Phase::{self, *};
 use state::GameState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Note {
-    channel: u8,
-    envelope: u8,
-    pitch: u8,
-    duration: u8,
+pub struct SoundEvent {
+    pub offset_ms: u16,
+    pub note: Note,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub channel: u8,
+    pub envelope: u8,
+    pub pitch: u8,
+    pub duration: u8,
 }
 impl Note {
-    fn command(self) -> [u8; 8] {
+    pub fn voice(self) -> usize {
+        3 - usize::from(self.channel & 3)
+    }
+    pub fn flushes_queue(self) -> bool {
+        self.channel & 16 != 0
+    }
+
+    pub fn command(self) -> [u8; 8] {
         [
             self.channel,
             0,
@@ -252,7 +272,7 @@ impl Game {
     }
 
     pub fn rankings(&self) -> &HighScores {
-        bytemuck::cast_ref(&self.state.rankings)
+        &self.state.rankings
     }
 
     pub fn screen(&self) -> &[u8; 20480] {
@@ -277,7 +297,7 @@ impl Game {
         for (index, x) in [10, 9].into_iter().enumerate() {
             state.set_hen(
                 index,
-                state::Hen {
+                hen::Hen {
                     x,
                     ..state.hen(index)
                 },
@@ -292,7 +312,6 @@ impl Game {
             cycles: 0,
             presentation: 0,
             step_ms: 30,
-            sound_offsets: vec![],
             first_update: true,
             irq_delay_ms: 0,
             bonus_remainder: 0,
@@ -362,7 +381,7 @@ impl Game {
         self.initial_scores = Some(scores);
     }
     pub fn take_completed_scores(&mut self) -> Option<&HighScores> {
-        std::mem::take(&mut self.scores_changed).then_some(bytemuck::cast_ref(&self.state.rankings))
+        std::mem::take(&mut self.scores_changed).then_some(&self.state.rankings)
     }
     pub fn entering_name(&self) -> bool {
         matches!(self.request, Request::Name)
@@ -681,7 +700,6 @@ impl Game {
             );
             assert_eq!(self.continuations, reference.continuations);
             assert_eq!(self.sounds, reference.sounds);
-            assert_eq!(self.sound_offsets, reference.sound_offsets);
             assert_eq!(self.tone_queue, reference.tone_queue);
             assert_eq!(self.cursor, reference.cursor);
             assert_eq!(self.vdu, reference.vdu);
@@ -819,7 +837,6 @@ impl Game {
         // MOS serialises non-flushing notes. Keep simulation independent of audio output.
         let mut elapsed = self.step_ms;
         self.step_ms = 30;
-        self.sound_offsets.clear();
         while let Some(duration) = self.tone_queue.front_mut() {
             if *duration > elapsed {
                 *duration -= elapsed;
@@ -880,7 +897,7 @@ impl Game {
             if p == FirstEnvelope
                 && let Some(scores) = self.initial_scores.take()
             {
-                self.state.rankings = bytemuck::cast(scores);
+                self.state.rankings = scores;
             }
             if p == CommitScore {
                 self.scores_changed = true;
@@ -1068,16 +1085,16 @@ impl Game {
                             }
                         }
                         Request::Sound(note) => {
-                            if note.channel & 3 == 3 {
+                            if note.voice() == 0 {
                                 self.movement_audio = note.envelope == 1;
-                                if note.channel & 16 != 0 {
+                                if note.flushes_queue() {
                                     self.tone_queue.clear();
                                 }
                                 if self.tone_queue.len() >= 6 {
                                     self.step_ms = self.tone_queue[0];
                                     return;
                                 }
-                                let flush = note.channel & 16 != 0;
+                                let flush = note.flushes_queue();
                                 let launch = if flush && playing {
                                     (self.cycles - start).div_ceil(2000) as u16
                                 } else {
@@ -1095,9 +1112,11 @@ impl Game {
                                 0
                             };
                             // The first step begins partway through a MOS clock period.
-                            self.sound_offsets
-                                .push(offset + if self.first_update && playing { 3 } else { 0 });
-                            self.sounds.push(note.command());
+                            self.sounds.push(SoundEvent {
+                                offset_ms: offset
+                                    + if self.first_update && playing { 3 } else { 0 },
+                                note,
+                            });
                             self.cycles += 645;
                         }
                         Request::Name => {
@@ -1255,7 +1274,10 @@ fn check_replay(transitions: bool) {
         return;
     }
     assert_eq!(
-        g.sounds.concat(),
+        g.sounds
+            .iter()
+            .flat_map(|event| event.note.command())
+            .collect::<Vec<_>>(),
         include_bytes!("../tests/fixtures/sounds.bin").as_slice()
     );
 }
@@ -1549,7 +1571,11 @@ fn natural_level_progression() {
         std::fs::write("route-timing.csv", data).unwrap();
     }
     let expected = std::fs::read("tests/fixtures/route-sounds.bin").unwrap();
-    let notes = g.sounds.concat();
+    let notes = g
+        .sounds
+        .iter()
+        .flat_map(|event| event.note.command())
+        .collect::<Vec<_>>();
     assert_eq!(notes.len(), expected.len());
     for (j, (n, e)) in notes.iter().zip(expected).enumerate() {
         assert_eq!(*n, e, "sound byte {j}");

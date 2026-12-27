@@ -176,11 +176,11 @@ mod tests {
             keymap::parse(s).map(|v| restarted.restore_keys_on_boot(v))
         })
         .unwrap();
-        let mut table = [0; 160];
-        for row in table.as_chunks_mut::<16>().0 {
-            row[8..].copy_from_slice(b"NICK,A&F");
+        let mut table = rustyegg::game::HighScores::default();
+        for row in &mut table {
+            row.name.copy_from_slice(b"NICK,A&F");
         }
-        table[0] = 1;
+        table[0].score.digits[0] = 1;
         dir.save("highscores.ini", scores::encode(&table)).unwrap();
         dir.load("highscores.ini", |s| {
             scores::parse(s).map(|v| restarted.restore_scores_on_boot(v))

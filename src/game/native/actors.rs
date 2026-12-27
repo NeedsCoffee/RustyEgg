@@ -1,13 +1,14 @@
 use super::Direction;
 use super::Game;
 use super::Hen;
+use super::countdown::advance_clock;
 use super::drawing::draw_tile;
 use super::pixel_position;
 use super::players::random_byte;
-use super::scores::draw_digit;
 use super::select_sprite;
 use super::sprite::xor_sprite;
 use super::timing;
+use super::{HenPhase, Update};
 use super::{Pickup, Tile};
 
 // A descending player can contact the platform one row above
@@ -266,21 +267,19 @@ pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
 // Every eighth update moves the duck. The halfway slot advances the
 // countdown, and the remaining slots rotate through the hens.
 pub(super) fn update_birds(g: &mut Game) {
-    g.state.update_slot = g.state.update_slot.wrapping_add(1);
-    match g.state.update_slot {
-        8 => {
+    match g.state.schedule.advance() {
+        Update::Duck => {
             g.cycles += 20;
-            g.state.update_slot = 0;
             move_duck(g);
         }
-        4 => {
+        Update::Clock => {
             g.cycles += 20;
             snapshot!(g, c = true);
             advance_clock(g);
         }
-        _ => {
+        Update::Hen => {
             g.cycles += 21;
-            snapshot!(g, a = g.state.update_slot);
+            snapshot!(g, a = g.state.schedule.0);
             let next = g.state.hen_index.checked_sub(1);
             let index = next.unwrap_or(g.state.last_hen);
             g.state.hen_index = index;
@@ -505,7 +504,7 @@ fn choose_direction(g: &mut Game, i: usize) {
         g.state.set_hen(
             i,
             Hen {
-                step: 2,
+                phase: HenPhase::LowerHead,
                 ..g.state.hen(i)
             },
         );
@@ -516,15 +515,15 @@ fn choose_direction(g: &mut Game, i: usize) {
 }
 
 fn move_hen(g: &mut Game, i: usize) {
-    let phase = g.state.hen(i).step;
+    let phase = g.state.hen(i).phase;
     g.cycles += 11;
     match phase {
-        0 => {
+        HenPhase::Choose => {
             g.cycles += 4;
             choose_direction(g, i);
         }
-        1 => g.cycles += 3,
-        4 => {
+        HenPhase::HalfStep => g.cycles += 3,
+        HenPhase::Eat => {
             g.cycles += 53;
             let left = g.state.hen(i).direction == Direction::Left;
             let x = g
@@ -570,9 +569,11 @@ fn move_hen(g: &mut Game, i: usize) {
     traced!(9713, draw_hen(g, i));
     let mut hen = g.state.hen(i);
     let direction = hen.direction;
-    let phase = hen.step;
+    // Choosing a direction can initiate a peck before the first step.
+    let phase = hen.phase;
+    hen.phase = phase.next();
     g.cycles += 23;
-    if phase < 2 {
+    if matches!(phase, HenPhase::Choose | HenPhase::HalfStep) {
         let (pixel, tile, step, pose) = match direction {
             Direction::Left => (&mut hen.x, &mut hen.col, -1, 2),
             Direction::Right => (&mut hen.x, &mut hen.col, 1, 0),
@@ -580,141 +581,21 @@ fn move_hen(g: &mut Game, i: usize) {
             Direction::Down | Direction::Idle => (&mut hen.y, &mut hen.row, -1, 4),
         };
         *pixel = pixel.wrapping_add_signed(step * 4);
-        if phase != 0 {
+        if phase == HenPhase::HalfStep {
             *tile = tile.wrapping_add_signed(step);
         }
-        hen.step = phase ^ 1;
-        hen.pose = pose + (phase ^ 1);
-        g.cycles += timing::hen_step(direction, phase != 0);
+        hen.pose = pose + u8::from(hen.phase == HenPhase::HalfStep);
+        g.cycles += timing::hen_step(direction, phase == HenPhase::HalfStep);
         g.state.set_hen(i, hen);
         traced!(9843, draw_hen(g, i));
     } else {
-        let next = (phase << 1) & 31;
-        hen.step = next;
-        hen.pose = 6 * u8::from(next != 0)
+        hen.pose = 6 * u8::from(hen.phase != HenPhase::Choose)
             + 2 * u8::from(direction == Direction::Left)
-            + u8::from(next == 8);
-        g.cycles += timing::hen_peck(direction, next);
+            + u8::from(hen.phase == HenPhase::Peck);
+        g.cycles += timing::hen_peck(direction, hen.phase);
         g.state.set_hen(i, hen);
         traced!(9883, draw_hen(g, i));
     }
-}
-// Draw each old digit, propagate the decimal borrow, then draw its replacement.
-fn countdown(g: &mut Game, bonus: bool) -> bool {
-    let x = if bonus { 102 } else { 145 };
-    #[cfg(test)]
-    let (_call, draw) = if bonus { (9954, 10022) } else { (9902, 10003) };
-    g.cycles += 5;
-    for i in (0..3).rev() {
-        #[cfg(test)]
-        {
-            g.state.index = i as u8;
-        }
-        let old = if bonus {
-            g.state.bonus[i]
-        } else {
-            g.state.timer[i]
-        };
-        let (value, borrow) = old.overflowing_sub(1);
-        let new = if borrow { 9 } else { value };
-        for (pass, digit) in [old, new].into_iter().enumerate() {
-            #[cfg(test)]
-            g.call(_call + pass as u16 * 14);
-            snapshot!(g, a = digit, x = x + 5 * i as u8, y = 231);
-            traced!(draw, draw_digit(g, x + 5 * i as u8, 231, digit));
-            #[cfg(test)]
-            {
-                g.sp = g.sp.wrapping_add(2);
-            }
-            if pass == 0 {
-                #[cfg(test)]
-                g.push(u8::from(g.c) | (u8::from(value == 0) << 1) | (value & 128));
-                let digits = if bonus {
-                    &mut g.state.bonus
-                } else {
-                    &mut g.state.timer
-                };
-                digits[i] = new;
-            }
-        }
-        #[cfg(test)]
-        g.pop();
-        #[cfg(test)]
-        {
-            g.state.index = (i as u8).wrapping_sub(1);
-        }
-        g.cycles += 105;
-        if !borrow {
-            g.cycles += 1;
-            break;
-        }
-        g.cycles += 7;
-    }
-    let digits = if bonus { g.state.bonus } else { g.state.timer };
-    snapshot!(g, a = g.nz(digits.iter().sum()), c = false);
-    g.cycles += 13;
-    digits == [0; 3]
-}
-
-fn advance_clock(g: &mut Game) {
-    g.state.colour = 8;
-    snapshot!(g, a = g.state.freeze);
-    g.cycles += 10;
-    if g.state.freeze != 0 {
-        g.state.freeze -= 1;
-        #[cfg(test)]
-        g.nz(g.state.freeze);
-        g.cycles += 11;
-        return;
-    }
-    g.cycles += 1;
-    if countdown(g, false) {
-        g.state.record_death();
-        #[cfg(test)]
-        g.nz(g.state.dead);
-        g.cycles += 11;
-        return;
-    }
-    g.cycles += 6;
-    snapshot!(g, a = g.nz(g.state.timer[2]));
-    if g.state.timer[2] != 0 {
-        #[cfg(test)]
-        {
-            g.c = g.a >= 5;
-            g.nz(g.a.wrapping_sub(5));
-        }
-        g.cycles += 4;
-        if g.state.timer[2] != 5 {
-            g.cycles += 6;
-            return;
-        }
-    }
-    g.cycles += 6;
-    snapshot!(g, a = g.nz(g.state.bonus_done));
-    if !g.state.bonus_finished() {
-        g.cycles += 1;
-        decrement_bonus(g);
-    } else {
-        g.cycles += 6;
-    }
-}
-pub(super) fn decrement_bonus(g: &mut Game) {
-    if countdown(g, true) {
-        #[cfg(test)]
-        {
-            g.state.bonus_done = g.state.bonus_done.wrapping_add(1);
-        }
-        #[cfg(not(test))]
-        {
-            g.state.bonus_done = true;
-        }
-        #[cfg(test)]
-        g.nz(g.state.bonus_done);
-        g.cycles += 5;
-    } else {
-        g.cycles += 2;
-    }
-    g.cycles += 6;
 }
 pub(super) fn collisions(g: &mut Game) {
     let hens = g.state.hen_count;
