@@ -6,13 +6,10 @@ use super::Phase::{self, CommitScore, CopyName, DisableEscape, FlushKeys, ReadNa
 #[cfg(test)]
 use super::Phase::{self, *};
 use super::Request;
-use super::drawing::{draw_caption, show_player_number};
+use super::drawing::{draw_caption, show_player_number, xor_sprite};
 use super::pixel_position;
-#[cfg(test)]
-use super::players::trace_score_row;
 use super::requests::await_host;
 use super::select_sprite;
-use super::sprite::xor_sprite;
 #[cfg(test)]
 use super::trace_sites as sites;
 use crate::game::state::SpriteColour;
@@ -334,13 +331,12 @@ pub(super) fn copy_name(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.invoke(10541, |g| trace_score_row(g, rank));
     #[cfg(not(test))]
-    let (name, len) = (&g.accepted_name.bytes, g.accepted_name.len);
+    let name = &g.accepted_name;
     #[cfg(test)]
     let name = &g.state.entered_name[..super::super::NAME_BYTES];
-    #[cfg(test)]
     let len = name
         .iter()
-        .position(|&byte| byte == 13)
+        .position(|&byte| byte == b'\r')
         .unwrap_or(name.len());
     let row = &mut g.state.rankings[index];
     row.name[..len].copy_from_slice(&name[..len]);
@@ -354,4 +350,12 @@ pub(super) fn copy_name(g: &mut Game) -> Phase {
         g.nz(0);
     }
     CommitScore
+}
+
+#[cfg(test)]
+fn trace_score_row(g: &mut Game, rank: u8) {
+    g.x = rank - 1;
+    g.state.source = (0x430 + 16 * u16::from(rank - 1)).to_le_bytes();
+    g.a = g.nz(g.state.source[1]);
+    g.c = false;
 }

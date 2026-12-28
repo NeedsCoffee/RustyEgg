@@ -1,4 +1,8 @@
-use crate::{Key, Session, keymap::SCANS, placement, repaint};
+use crate::{
+    Key, Session,
+    keymap::{KeyState, SCANS},
+    placement, repaint,
+};
 use std::{
     cell::{Cell, RefCell, RefMut},
     ptr::{null, null_mut},
@@ -48,16 +52,11 @@ impl Title {
 pub struct Window {
     hwnd: HWND,
     state: Rc<State>,
-    previous: [bool; SCAN_COUNT],
-    pressed: [bool; SCAN_COUNT],
+    keys: KeyState<{ SCANS.len() }>,
     size: (usize, usize),
 }
 
 impl Window {
-    #[cfg(test)]
-    fn open(session: Session, _: PCWSTR) -> Option<Self> {
-        Self::create(session, Title::Test)
-    }
     pub(super) fn create(session: Session, title: Title) -> Option<Self> {
         let state = Rc::new(State {
             session: RefCell::new(session),
@@ -102,8 +101,7 @@ impl Window {
             Some(Self {
                 hwnd,
                 state,
-                previous: [false; SCAN_COUNT],
-                pressed: [false; SCAN_COUNT],
+                keys: KeyState::new(),
                 size: (0, 0),
             })
         }
@@ -123,7 +121,7 @@ impl Window {
         self.state.down[SCANS[key as usize]].get()
     }
     pub fn pressed(&self, key: Key) -> bool {
-        self.pressed[SCANS[key as usize]]
+        self.keys.pressed[key as usize]
     }
     pub fn present(&mut self, changed: bool) {
         let size = client(self.hwnd);
@@ -143,10 +141,9 @@ impl Window {
         }
         drop(session);
         // minifb updates key edges before pumping the next batch of messages.
-        for &i in SCANS {
-            let down = self.state.down[i].get();
-            self.pressed[i] = down && !self.previous[i];
-            self.previous[i] = down;
+        self.keys.clear_edges();
+        for (key, &scan) in SCANS.iter().enumerate() {
+            self.keys.feed(key, self.state.down[scan].get());
         }
         unsafe {
             let mut msg = MSG::default();
@@ -285,7 +282,7 @@ mod tests {
         let mut session = Session::new(Game::desktop());
         session.display = Display::desktop();
         session.pixels.fill(0x123456);
-        let mut win = Window::open(session, w!("RustyEgg test")).unwrap();
+        let mut win = Window::create(session, Title::Test).unwrap();
         let hwnd = win.hwnd;
         win.present(true);
         unsafe {

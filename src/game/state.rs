@@ -1,15 +1,13 @@
 //! Live gameplay state. Only the differential tests need the original byte layout.
-use super::actors::{Duck, Lift};
 #[cfg(test)]
-use super::hen::{Direction, HenPhase};
+use super::actors::{Direction, HenPhase};
+use super::actors::{Duck, Hen, Lift, Schedule};
 use super::{
     Ranking, Score,
     board::Board,
-    hen::Hen,
     input::Controls,
     player::{PlayerPose, PlayerRecord},
     rng::GameRng,
-    schedule::Schedule,
 };
 use bytemuck::Zeroable;
 #[cfg(not(test))]
@@ -348,7 +346,7 @@ impl GameState {
             col: self.hen_bytes[2][index],
             row: self.hen_bytes[3][index],
             phase: HenPhase::from_byte(self.hen_bytes[4][index]),
-            pose: super::hen::HenPose::ALL[usize::from(self.hen_bytes[5][index])],
+            pose: super::actors::HenPose::ALL[usize::from(self.hen_bytes[5][index])],
             direction: match self.hen_bytes[6][index] {
                 0 => Direction::Idle,
                 bit => Direction::from_bit(bit).expect("invalid hen direction"),

@@ -14,7 +14,7 @@ use super::Phase::{
 #[cfg(test)]
 use super::Phase::{self, *};
 use super::drawing::draw_caption;
-use super::players::random_byte;
+use super::random_byte;
 use super::requests::{FixedKey, await_host, poll_key, wait};
 use super::scores::{seed_scores, show_scores};
 use super::stages::{draw_level, draw_title, initialise_players, instructions, title_screen};
@@ -329,5 +329,8 @@ pub(in crate::game) fn advance_delay(g: &mut Game, budget: u64) -> Phase {
     }
     g.menu_ticks = 0;
     let next = g.pending.menu.take().expect("menu wait");
-    g.transition(next.into(), 0)
+    #[cfg(test)]
+    return g.transition(next, 0);
+    #[cfg(not(test))]
+    next.into()
 }

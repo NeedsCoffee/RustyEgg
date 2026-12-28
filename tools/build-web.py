@@ -14,7 +14,8 @@ if parser.parse_args().minimal:
     from build_minimal import build
     release = build("wasm32-unknown-unknown")
 else:
-    subprocess.run(["cargo", "build", "--locked", "--release", "--target",
+    subprocess.run(["cargo", "build", "--locked", "--release",
+                    "--config", 'profile.release.opt-level="s"', "--target",
                     "wasm32-unknown-unknown", "--target-dir", target], check=True)
     release = target / "wasm32-unknown-unknown/release"
 site = target / "site"

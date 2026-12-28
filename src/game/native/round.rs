@@ -12,7 +12,6 @@ use super::Phase::{
 use super::Phase::{self, *};
 use super::actors::{draw_bird, draw_hen, draw_player};
 use super::drawing::{draw_caption, show_player_number};
-use super::players::{init_player, load_player, reset_state, save_player};
 use super::requests::{await_host, wait};
 use super::stages::{draw_level, draw_life};
 #[cfg(test)]
@@ -190,7 +189,7 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
                     .wrapping_mul(super::Board::TILE_SIZE)
                     .wrapping_add(20),
                 phase: super::HenPhase::Choose,
-                pose: super::super::hen::HenPose::default(),
+                pose: super::super::actors::HenPose::default(),
                 direction: super::Direction::Right,
                 ..hen
             },
@@ -206,4 +205,60 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
     snapshot!(g, c = true);
     g.cycles += 15;
     wait(g, 3, PlacePlayer)
+}
+
+// Each player keeps a score, bonus and list of collected objects between turns.
+
+pub(super) fn init_player(g: &mut Game) {
+    let bonus = g.state.level_number();
+    let record = g.state.active_record_mut();
+    record.turn.bonus[0] = bonus.min(9);
+    record.turn.bonus[1..].fill(0);
+    record.turn.bonus_done = Default::default();
+    record.reset_pickups();
+    snapshot!(g, c = bonus >= 10);
+    g.cycles += 330 + u64::from(bonus >= 10);
+    snapshot!(g, x = (g.state.player << 6) + 16, y = 0, a = g.nz(0));
+}
+
+pub(super) fn load_player(g: &mut Game) {
+    let player = g.state.player;
+    g.state.load_turn();
+    #[cfg(test)]
+    {
+        g.state.record = player << 6;
+    }
+    g.cycles += 276 + 7 * u64::from(player);
+    snapshot!(g, c = true, y = 4, x = 255, a = g.nz(13 + 34 * player));
+    #[cfg(test)]
+    {
+        g.state.score_x = super::super::state::GameState::panel_origin(player) - 14;
+    }
+}
+
+pub(super) fn save_player(g: &mut Game) {
+    g.state.save_turn();
+    g.cycles += 240;
+    #[cfg(test)]
+    {
+        g.a = g.state.bonus_done;
+        g.x = g.state.record + 4;
+        g.y = 4;
+        g.nz(0);
+        g.c = true;
+    }
+}
+
+pub(super) fn reset_state(g: &mut Game) {
+    let difficulty = g.state.level / super::LAYOUT_COUNT;
+    g.state.layout = g.state.level % super::LAYOUT_COUNT;
+    g.state.difficulty = difficulty;
+    g.state.duck.set_released(difficulty != 0);
+    g.state.schedule = super::super::actors::Schedule::new(difficulty);
+    g.state.extra_life = Default::default();
+    g.state.revive();
+    g.state.freeze = 0;
+    g.state.rng.reset();
+    snapshot!(g, c = difficulty >= 4, x = difficulty, a = g.nz(118));
+    g.cycles += 85 + 4 * u64::from(difficulty != 0) + u64::from(difficulty >= 4);
 }

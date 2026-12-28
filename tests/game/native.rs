@@ -1,8 +1,9 @@
 use super::*;
 use super::{
-    actors::tile_index, drawing::key_label, players::init_player, players::load_player,
-    players::random_byte, players::reset_state, players::save_player, scores::SCORES,
-    scores::find_score, scores::seed_scores, scores::show_scores,
+    drawing::key_label,
+    round::{init_player, load_player, reset_state, save_player},
+    scores::{SCORES, find_score, seed_scores, show_scores},
+    terrain::tile_index,
 };
 
 fn check_routine<T>(game: &Game, entry: u16, routine: fn(&mut Game) -> T) {

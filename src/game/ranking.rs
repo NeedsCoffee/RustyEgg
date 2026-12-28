@@ -50,11 +50,7 @@ impl Score {
         for place in (0..=start).rev() {
             let index = usize::from(place);
             let old = self.digits[index];
-            let sum = if old < 10 {
-                old + points
-            } else {
-                old.wrapping_add(points)
-            };
+            let sum = old.wrapping_add(points);
             let carry = sum >= 10;
             let digit = if carry { sum - 10 } else { sum };
             self.digits[index] = digit;

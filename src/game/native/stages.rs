@@ -5,12 +5,11 @@ use super::Caption;
 use super::Game;
 use super::Hen;
 use super::LAYOUTS;
-use super::drawing::{draw_caption, draw_tile};
+use super::drawing::{draw_caption, draw_tile, xor_sprite};
 use super::pixel_position;
-use super::players::{init_player, load_player, reset_state};
+use super::round::{init_player, load_player, reset_state};
 use super::scores::draw_digit;
 use super::select_sprite;
-use super::sprite::xor_sprite;
 use super::terrain::{probe, store_tile};
 #[cfg(test)]
 use super::trace_sites as sites;

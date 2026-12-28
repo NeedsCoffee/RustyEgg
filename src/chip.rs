@@ -123,9 +123,7 @@ impl Chip {
     pub fn accumulate(&mut self, mut count: u32, sum: &mut f32) {
         while count > 0 {
             if self.until_edge == 0 {
-                let mix = self.advance_dividers();
-                *sum += self.filter(mix - self.previous);
-                self.previous = mix;
+                *sum += self.edge_sample();
                 count -= 1;
                 continue;
             }
@@ -141,9 +139,18 @@ impl Chip {
         }
     }
     pub fn sample(&mut self) -> f32 {
-        let mut value = 0.;
-        self.accumulate(1, &mut value);
-        value
+        if self.until_edge == 0 {
+            return self.edge_sample();
+        }
+        self.elapsed += 1;
+        self.until_edge -= 1;
+        self.filter(0.)
+    }
+    fn edge_sample(&mut self) -> f32 {
+        let mix = self.advance_dividers();
+        let delta = mix - self.previous;
+        self.previous = mix;
+        self.filter(delta)
     }
     fn filter(&mut self, delta: f64) -> f32 {
         // BBC output coupling capacitor, 10 kOhm and 4.7 uF.

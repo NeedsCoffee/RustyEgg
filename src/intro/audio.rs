@@ -27,7 +27,7 @@ fn commands() -> Vec<(u32, u8)> {
         (1378, 2242, 120, Some(11_211_626)),
         (1426, 2342, 120, Some(11_711_617)),
     ];
-    let timings = include_bytes!("../assets/loader-irq.bin");
+    let timings = include_bytes!("../../assets/loader-irq.bin");
     let mut start = 0;
     for (note, (end, irq, pitch, noise)) in segments.into_iter().enumerate() {
         let delays = &timings[start..end];

@@ -22,11 +22,10 @@ use super::phase::Phase::{self, *};
 
 use super::{
     Game, Note, Request,
+    actors::{Direction, Hen, HenPhase, Update},
     assets::{Caption, DEATH_NOTES, LAYOUT_COUNT, LAYOUTS, PALETTE, Sprite},
     board::{Board, Pickup, Tile},
-    hen::{Direction, Hen, HenPhase},
     player::PlayerPose,
-    schedule::Update,
     state::{Action, Facing},
 };
 use requests::FixedKey;
@@ -72,24 +71,37 @@ fn probe_height(y: u8, offset: u8) -> u8 {
         .unwrap_or_else(|| u8::MAX - (offset - y))
 }
 
+// The incoming carry affects the test snapshot, but cannot reach bit six.
+fn random_byte(g: &mut Game) -> u8 {
+    #[cfg(test)]
+    {
+        let seed = g.state.rng.seed();
+        let feedback = (g.state.rng.byte() & 72) + 56;
+        snapshot!(g, a = (feedback + u8::from(g.c)) << 2, c = seed >> 31 != 0);
+    }
+    let byte = g.state.rng.advance();
+    #[cfg(test)]
+    g.nz(byte);
+    g.cycles += 37;
+    byte
+}
+
 mod actors;
-mod bonus;
 mod controls;
 mod countdown;
 mod drawing;
 mod frame;
 mod menu;
 mod movement;
-mod players;
 mod requests;
 mod round;
 mod scores;
 mod sound;
-mod sprite;
 mod stages;
 mod terrain;
 mod timing;
 #[cfg(test)]
+#[path = "../../tests/game/trace_sites.rs"]
 mod trace_sites;
 pub(super) use menu::advance_delay;
 use movement::collect;
@@ -182,8 +194,8 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
         RetirePlayer => round::retire_player(g),
         NextPlayer => round::next_player(g),
         PlacePlayer => round::place_player(g),
-        StartBonus | ContinueBonus => bonus::check_bonus(g, phase),
-        AwardBonus => bonus::award_bonus(g),
+        StartBonus | ContinueBonus => countdown::check_bonus(g, phase),
+        AwardBonus => countdown::award_bonus(g),
         RankScore => scores::rank_score(g),
         FlushKeys => scores::flush_keys(g),
         DisableEscape => scores::disable_escape(g),
@@ -283,4 +295,5 @@ fn call(g: &mut Game, _resume: Phase, run_phase: impl FnOnce(&mut Game) -> Phase
 }
 
 #[cfg(test)]
+#[path = "../../tests/game/native.rs"]
 mod tests;

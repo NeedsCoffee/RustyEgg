@@ -41,20 +41,6 @@ struct Keys {
     extended: u8,
 }
 
-#[cfg(test)]
-impl std::ops::Deref for Keys {
-    type Target = crate::keymap::KeyState<128>;
-    fn deref(&self) -> &Self::Target {
-        &self.state
-    }
-}
-#[cfg(test)]
-impl std::ops::DerefMut for Keys {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.state
-    }
-}
-
 impl Keys {
     fn new() -> Self {
         Self {
@@ -103,7 +89,7 @@ impl Terminal {
         };
         if display != 0
             || std::fs::read_link("/proc/self/fd/0")?
-                != std::path::PathBuf::from(format!("/dev/tty{}", vt[0]))
+                != std::path::Path::new(&format!("/dev/tty{}", vt[0]))
         {
             return Err(io::Error::other(
                 "Standard input must be the active Linux text console",
@@ -199,16 +185,16 @@ fn medium_raw_keys() {
         let scan = code(key);
         assert!((1..128).contains(&scan));
         keys.feed(scan as u8);
-        assert!(keys.held[scan] && keys.pressed[scan]);
-        keys.pressed.fill(false);
+        assert!(keys.state.held[scan] && keys.state.pressed[scan]);
+        keys.state.clear_edges();
         keys.feed(scan as u8);
-        assert!(!keys.pressed[scan]);
+        assert!(!keys.state.pressed[scan]);
         keys.feed(scan as u8 | 128);
-        assert!(!keys.held[scan]);
+        assert!(!keys.state.held[scan]);
     }
     for byte in [105, 57, 0, 129, 185, 57 | 128] {
         keys.feed(byte);
     }
-    assert!(keys.held[code(Key::Left)]);
-    assert!(!keys.held[code(Key::Space)] && keys.pressed[code(Key::Space)]);
+    assert!(keys.state.held[code(Key::Left)]);
+    assert!(!keys.state.held[code(Key::Space)] && keys.state.pressed[code(Key::Space)]);
 }

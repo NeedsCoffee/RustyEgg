@@ -1,5 +1,71 @@
 # RustyEgg production Rust audit
 
+## Working-tree comparison, 28 December 2026
+
+The baseline includes the uncommitted gameplay and interpreter migration
+already present at the start of this pass. Earlier paths and measurements
+below describe historical revisions.
+
+| Scope | Before | After |
+|---|---:|---:|
+| Rust files under `src/` | 48 | 48 |
+| Lines under `src/`, including inline tests | 13,082 | 12,393 |
+| Rust, web and build or packaging sources | 57 files, 13,681 lines | 57 files, 12,993 lines |
+| Portable Windows release | 291,840 B | 290,816 B |
+| Native Windows release | 196,608 B | 195,584 B |
+| Stable packaged WASM | 100,853 B | 97,912 B |
+
+Physical lines include blanks and comments. The wider count adds `web/`,
+`build.rs` and the four build and packaging scripts. Moving audio, intro
+and replay tests into `tests/session/` added 483 lines there. The net change
+including these tests was 205 fewer lines. No dependency or fixture changed.
+
+### Review decisions
+
+* The sprite constructor derives the timing surcharge from the original
+  address, stride and bytes. All 54 records were checked. The gameplay
+  dispatcher and comparison hooks still preserve cycle and return ordering.
+* The six-tone admission limit allows inline storage. A vacant slot is
+  distinct from a zero-duration note. The queue avoids heap growth but was
+  several nanoseconds slower per admission in a synthetic stress test.
+  The score and name paths retain wrapping and carriage-return termination.
+* Session methods now update their own clocks, commands and name buffer.
+  Windows records edges for mapped keys while keeping the raw held state.
+  Browser saves parse directly from the import buffer. The console scaler
+  writes scanlines directly and retains little-endian output and pitch.
+* Single-clock loader audio shares the divider-edge calculation with
+  gameplay. The multi-clock path retains sample accumulation order.
+  Two alternative display loops showed no consistent benefit. Keep the
+  verified GDI scales, repaint fallback and audio worker synchronisation.
+* Retain target-specific backends, the compact profile alias, resource
+  embedding, logo generation, offline packaging and release scripts.
+  Stable WASM measured 99,186 B with `z` and 97,912 B with `s`.
+  Rebuilding the standard library gave 81,298 B with `z` and 84,583 B
+  with `s`, so only the stable packaging command changed.
+
+### Verification and limits
+
+Windows passed 47 default tests in both optimised test and release profiles,
+46 native release tests and all three ignored checks. The interpreter matched
+11,862 steps over 11,134 ticks. The native replay matched all 33,761,280
+baseline bytes. An additional paired WASM run compared every 640 by 512
+frame at 1,200 polls and 576,000 float samples against the baseline.
+Hosted and offline Chromium smoke checks covered play, Escape, Space and
+sound toggling. The web suite matched 1,193 opening fields and 572,160
+source samples. The WSL desktop and console release suites passed 43 and
+45 tests. Strict default Clippy passed for both Windows and Linux backends
+and WASM. macOS checks lacked Cocoa headers. No physical DRM scanout or
+macOS runtime was tested.
+
+In 12 interleaved Node replay runs per build, median time fell from 38.53
+to 33.55 ms. WASM linear memory stayed at 2,555,904 B. Two 15-second
+native Windows opening runs per build with a real window and the Windows
+audio client loaded averaged 375 versus 367 ms of process CPU time,
+3.97 versus 3.98 MiB private memory and 17.38 versus 17.75 MiB peak
+working set. Variation exceeded the differences. This does not establish
+a whole-application speedup or memory saving. These checks cover the
+recorded workloads and do not prove equivalence for all inputs.
+
 ## Implementation status
 
 **Clippy follow-up** — Both macOS targets now pass with zero warnings under default, pedantic and nursery checks with warnings denied. The [verification record](#clippy-verification) supersedes the earlier lint counts for the updated source. Earlier entries remain historical evidence.

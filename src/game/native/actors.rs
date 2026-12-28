@@ -3,13 +3,10 @@ use super::Direction;
 use super::Game;
 use super::Hen;
 use super::countdown::advance_clock;
-use super::drawing::draw_tile;
+use super::drawing::{draw_tile, xor_sprite};
 use super::pixel_position;
-use super::players::random_byte;
+use super::random_byte;
 use super::select_sprite;
-use super::sprite::xor_sprite;
-#[cfg(test)]
-pub(super) use super::terrain::tile_index;
 use super::terrain::{probe, store_tile};
 use super::timing;
 #[cfg(test)]

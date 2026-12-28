@@ -178,13 +178,13 @@ fn saved_keys_survive_restart() {
     }
 }
 
-#[cfg(any(target_arch = "wasm32", linux_console))]
+#[cfg(any(native_windows, target_arch = "wasm32", linux_console))]
 pub struct KeyState<const COUNT: usize> {
     pub held: [bool; COUNT],
     pub pressed: [bool; COUNT],
 }
 
-#[cfg(any(target_arch = "wasm32", linux_console))]
+#[cfg(any(native_windows, target_arch = "wasm32", linux_console))]
 impl<const COUNT: usize> KeyState<COUNT> {
     pub fn new() -> Self {
         Self {

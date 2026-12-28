@@ -19,7 +19,7 @@ fn glyph(code: u8, line: usize, mosaic: bool) -> u16 {
                 ((block >> shift) & 1) * 6 + ((block >> (shift + 1)) & 1) * 48
             }
         } else {
-            include_bytes!("../assets/teletext.bin")[(code as usize - 32) * 10 + y / 2]
+            include_bytes!("../../assets/teletext.bin")[(code as usize - 32) * 10 + y / 2]
         };
         let mut dots = 0u16;
         for j in 0..6 {
@@ -177,17 +177,14 @@ pub fn instructions(p: &mut [u32], t: usize) {
                 p[i + 8..i + 632].fill(color(3));
                 if (1..=3).contains(&row) {
                     p[i + 184..i + 456].fill(color(4));
-                }
-                if (5..24).contains(&row) && !full {
+                    paint_header(p, row, l);
+                } else if (5..24).contains(&row) && !full {
                     let end = if partial && field != 1182 && !(field == 1180 && l >= 4) {
                         632
                     } else {
                         600
                     };
                     p[i + 40..i + end].fill(color(0));
-                }
-                if (1..=3).contains(&row) {
-                    paint_header(p, row, l);
                 }
             }
         }

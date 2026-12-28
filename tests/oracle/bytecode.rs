@@ -71,7 +71,7 @@ fn encode(line: &str, bytes: &mut Vec<u8>) -> String {
 
 #[proc_macro]
 pub fn interpreter(_: TokenStream) -> TokenStream {
-    let source = include_str!("../../src/logic.rs");
+    let source = include_str!("logic.rs");
     let mut blocks = Vec::new();
     let mut code = Vec::new();
     let mut ops = Vec::new();

@@ -138,14 +138,14 @@ are independent assets. Each sound event keeps the note and its offset in
 milliseconds together. The replay test serialises the offsets first and the
 notes second to preserve the original fingerprint.
 
-The [actor schedule](../src/game/schedule.rs) advances one slot per update.
+The [actor schedule](../src/game/actors.rs) advances one slot per update.
 Even an empty hen slot consumes its turn. The [countdown](../src/game/native/countdown.rs)
 erases and redraws changed digits from right to left to preserve XOR drawing
 and timing. Only regression builds add padding and a byte view for comparison
 with the interpreter. The host uses `Game::screen`, `Game::key_character`
 and `Game::binding` in place of raw offsets.
 
-[Sprite drawing](../src/game/native/sprite.rs) combines packed bitmap rows with
+[Sprite drawing](../src/game/native/drawing.rs) combines packed bitmap rows with
 the two interleaved pixels of Mode 2. Cycle charges and asset-specific
 read costs preserve the original frame pacing and audio offsets.
 [Player records](../src/game/player.rs) retain each player's lives,
@@ -242,7 +242,7 @@ in whole-application CPU usage.
 ## Regression interpreter
 
 [The test-only compiler](../tests/oracle/bytecode.rs) reads the straight-line Rust
-translation in [logic.rs](../src/logic.rs). Its input is the translator's
+translation in [logic.rs](../tests/oracle/logic.rs). Its input is the translator's
 one-instruction-per-line format. Each distinct operation has a one-byte
 opcode followed by its operands. Words are little endian. Cycle charges,
 page-crossing penalties and flag updates stay in the shared operation.
@@ -289,14 +289,14 @@ routines.
 
 The Rust port targets the 3,536-byte CHUCKIE program on the disk above.
 [The field scheduler](../src/intro.rs) selects the last visible change on each
-poll. [MODE 7](../src/loader_text.rs) renders the boot text, separated mosaics
+poll. [MODE 7](../src/intro/text.rs) renders the boot text, separated mosaics
 and instructions using the 6 by 10 character definitions from jsbeeb 3.4.0
 (`teletext_data.js`, packed one byte per row in `assets/teletext.bin`).
-[MODE 5](../src/loader_logo.rs) draws the A&F triangle fans, rings, lettering
+[MODE 5](../src/intro/logo.rs) draws the A&F triangle fans, rings, lettering
 and DATA-line rays. The original graphics units are projected at build time.
 The scheduler includes partial draws and palette changes visible mid-field.
 
-[Loader sound](../src/loader_audio.rs) applies the two BASIC envelopes to
+[Loader sound](../src/intro/audio.rs) applies the two BASIC envelopes to
 the MOS pitch table and clocks the same 500 kHz chip as the game. The
 1,426 bytes in `assets/loader-irq.bin` hold timing offsets for the low-byte
 tone writes measured with jsbeeb after autoboot. Each offset is relative to

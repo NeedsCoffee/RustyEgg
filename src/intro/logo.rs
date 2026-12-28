@@ -56,7 +56,7 @@ impl Canvas {
         for (i, &ch) in s.iter().enumerate() {
             let start = (ch as usize - 32) * 8;
             for (row, &limit) in clip.iter().enumerate() {
-                let bits = include_bytes!("../assets/font.bin")[start + row];
+                let bits = include_bytes!("../../assets/font.bin")[start + row];
                 for j in 0..8 {
                     let col = x + i32::try_from(i).unwrap() * 8 + j;
                     if col < limit && bits & (128 >> j) != 0 {

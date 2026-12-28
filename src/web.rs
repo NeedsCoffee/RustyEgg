@@ -14,10 +14,10 @@ const KEY_SLOT: usize = 0;
 const SCORE_SLOT: usize = 1;
 const SAVE_CAPACITY: usize = 512;
 
-fn read(slot: usize) -> String {
+fn read<T>(slot: usize, parse: impl FnOnce(&str) -> Option<T>) -> Option<T> {
     let mut bytes = [0; SAVE_CAPACITY];
     let len = unsafe { load(slot, bytes.as_mut_ptr(), bytes.len()) };
-    String::from_utf8_lossy(&bytes[..len]).into_owned()
+    parse(std::str::from_utf8(&bytes[..len]).ok()?)
 }
 
 fn write(slot: usize, encoded: std::io::Result<String>) {
@@ -43,10 +43,10 @@ thread_local! {
 impl Browser {
     fn new() -> Self {
         let mut game = Game::desktop();
-        if let Some(keys) = keymap::parse(&read(KEY_SLOT)) {
+        if let Some(keys) = read(KEY_SLOT, keymap::parse) {
             game.restore_keys_on_boot(keys);
         }
-        if let Some(table) = scores::parse(&read(SCORE_SLOT)) {
+        if let Some(table) = read(SCORE_SLOT, scores::parse) {
             game.restore_scores_on_boot(table);
         }
         Self {

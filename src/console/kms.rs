@@ -1,3 +1,4 @@
+use crate::display::{HEIGHT, WIDTH};
 use drm::Device as _;
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{
@@ -94,9 +95,7 @@ impl Display {
                 continue;
             };
             let (w, h) = mode.size();
-            if usize::from(w) < crate::display::WIDTH
-                || usize::from(h) < crate::display::HEIGHT
-                || original.framebuffer().is_none()
+            if usize::from(w) < WIDTH || usize::from(h) < HEIGHT || original.framebuffer().is_none()
             {
                 continue;
             }
@@ -185,25 +184,19 @@ impl Drop for Display {
 }
 
 fn scale(pixels: &[u32], dst: &mut [u8], width: usize, height: usize, pitch: usize) {
-    let factor = (width / crate::display::WIDTH).min(height / crate::display::HEIGHT);
-    let x = (width - crate::display::WIDTH * factor) / 2;
-    let y = (height - crate::display::HEIGHT * factor) / 2;
-    for (row, src) in pixels.chunks_exact(crate::display::WIDTH).enumerate() {
-        let mut line = [0u8; crate::display::WIDTH * 4];
-        for (bytes, pixel) in line.chunks_exact_mut(4).zip(src) {
-            bytes.copy_from_slice(&pixel.to_le_bytes());
-        }
+    let factor = (width / WIDTH).min(height / HEIGHT);
+    let x = (width - WIDTH * factor) / 2;
+    let y = (height - HEIGHT * factor) / 2;
+    for (row, src) in pixels.as_chunks::<WIDTH>().0.iter().enumerate() {
         for dy in 0..factor {
             let start = (y + row * factor + dy) * pitch + 4 * x;
-            let out = &mut dst[start..start + line.len() * factor];
-            if factor == 1 {
-                out.copy_from_slice(&line);
-            } else {
-                for (group, pixel) in out.chunks_exact_mut(4 * factor).zip(line.chunks_exact(4)) {
-                    for copy in group.chunks_exact_mut(4) {
-                        copy.copy_from_slice(pixel);
-                    }
-                }
+            let out = &mut dst[start..start + src.len() * 4 * factor];
+            if factor == 1 && cfg!(target_endian = "little") {
+                out.copy_from_slice(bytemuck::cast_slice(src));
+                continue;
+            }
+            for (group, pixel) in out.chunks_exact_mut(4 * factor).zip(src) {
+                group.as_chunks_mut::<4>().0.fill(pixel.to_le_bytes());
             }
         }
     }
@@ -222,13 +215,13 @@ fn scanout_preserves_pixels_borders_and_pitch() {
         let mut dst = vec![0; h * pitch];
         scale(&pixels, &mut dst, w, h, pitch);
         for (j, row) in dst.chunks_exact(pitch).enumerate() {
-            for (i, bytes) in row.chunks_exact(4).enumerate() {
+            for (i, bytes) in row.as_chunks::<4>().0.iter().enumerate() {
                 let expected = if (x..x + 640 * f).contains(&i) && (y..y + 512 * f).contains(&j) {
                     pixels[(j - y) / f * 640 + (i - x) / f]
                 } else {
                     0
                 };
-                assert_eq!(bytes, expected.to_le_bytes(), "at {i},{j} on {w}x{h}");
+                assert_eq!(*bytes, expected.to_le_bytes(), "at {i},{j} on {w}x{h}");
             }
         }
     }

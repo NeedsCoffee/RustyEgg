@@ -157,7 +157,7 @@ pub(super) enum Phase {
 }
 
 #[cfg(test)]
-include!("phase_trace.rs");
+include!("../../tests/game/phase_trace.rs");
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum DemoScreen {

@@ -279,6 +279,9 @@ published release is never overwritten.
 
 Install Python 3 and run these commands at the repository root. The browser
 build needs the Rust WebAssembly target and no desktop libraries.
+The stable web build uses Cargo's `s` optimisation level. It produced a
+smaller module than `z` with the prebuilt standard library. The nightly
+`--minimal` build keeps `z`, which was smaller when rebuilding the library.
 
 ```sh
 rustup target add wasm32-unknown-unknown
