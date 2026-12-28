@@ -1,3 +1,5 @@
+//! Event-driven WASAPI output. Only commands cross threads, keeping device interfaces on the COM worker.
+
 use crate::audio::{Command, Mixer};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -13,35 +15,46 @@ use windows::Win32::{
 };
 use windows_sys::Win32::{Foundation::*, System::Threading::*};
 
+/// One startup event and a queue shared by the session and audio worker.
 struct Shared {
     commands: Mutex<Vec<Command>>,
     ready: OwnedHandle,
     stopped: AtomicBool,
 }
 impl Shared {
+    /// Wait for either a running client or an early worker exit.
     fn wait_for_start(&self) -> bool {
+        // SAFETY: Shared owns the event for the entire wait.
         unsafe {
             WaitForSingleObject(self.ready.as_raw_handle(), INFINITE);
         }
         !self.stopped.load(Ordering::Acquire)
     }
+
+    /// Release a startup waiter on either outcome.
     fn notify(&self) {
+        // SAFETY: The event stays open while this Shared reference exists.
         unsafe {
             SetEvent(self.ready.as_raw_handle());
         }
     }
+
+    /// Publish termination before waking a potentially blocked creator.
     fn worker_exited(&self) {
         self.stopped.store(true, Ordering::Release);
         self.notify();
     }
 }
 
+/// Joins the worker on drop, including failed startup.
 pub struct Playback {
     shared: Arc<Shared>,
     thread: OwnedHandle,
 }
 
+/// Create an initially unsignalled auto-reset event.
 fn event() -> Option<OwnedHandle> {
+    // SAFETY: Null parameters select defaults. Only adopt a non-null, newly created event.
     unsafe {
         let handle = CreateEventW(null(), 0, 0, null());
         if handle.is_null() {
@@ -53,6 +66,7 @@ fn event() -> Option<OwnedHandle> {
 }
 
 impl Playback {
+    /// Return None if the thread or default endpoint cannot start.
     pub fn start() -> Option<Self> {
         let shared = Arc::new(Shared {
             commands: Mutex::new(Vec::new()),
@@ -62,6 +76,7 @@ impl Playback {
         // Transfer exactly one strong reference to the worker. If creation
         // fails no callback can run, so the caller must reclaim it.
         let worker = Arc::into_raw(shared.clone());
+        // SAFETY: The callback consumes the raw Arc once on success. Only failure reclaims it here.
         let thread = unsafe {
             let handle = CreateThread(
                 null(),
@@ -80,6 +95,8 @@ impl Playback {
         let playback = Self { shared, thread };
         playback.shared.wait_for_start().then_some(playback)
     }
+
+    /// Move queued commands to a live worker in submission order.
     pub fn submit(&self, commands: &mut Vec<Command>) {
         if !commands.is_empty() && !self.shared.stopped.load(Ordering::Acquire) {
             self.shared.commands.lock().unwrap().append(commands);
@@ -87,17 +104,22 @@ impl Playback {
     }
 }
 impl Drop for Playback {
+    /// Request shutdown and wait before releasing the thread handle.
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Release);
+        // SAFETY: Playback still owns the worker handle while joining from the session thread.
         unsafe {
             WaitForSingleObject(self.thread.as_raw_handle(), INFINITE);
         }
     }
 }
 
+/// # Safety
+/// Pass one unclaimed Arc::into_raw reference to Shared on a new OS thread.
 unsafe extern "system" fn audio_worker(context: *mut std::ffi::c_void) -> u32 {
     // The worker owns the reference passed by Playback::start. All WASAPI
     // interfaces are created and released on this COM apartment.
+    // SAFETY: CreateThread supplies the transferred Arc. Balance successful COM setup on this thread.
     unsafe {
         let worker = Arc::from_raw(context.cast::<Shared>());
         if CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() {
@@ -110,6 +132,8 @@ unsafe extern "system" fn audio_worker(context: *mut std::ffi::c_void) -> u32 {
 }
 
 type Render = unsafe fn(*mut u8, usize, usize, &mut Mixer);
+/// # Safety
+/// Provide exclusive writable storage for frames * channels samples of T without overflow.
 unsafe fn render<T: dasp_sample::FromSample<f32> + Copy>(
     ptr: *mut u8,
     frames: usize,
@@ -121,6 +145,7 @@ unsafe fn render<T: dasp_sample::FromSample<f32> + Copy>(
     for frame in 0..frames {
         let sample = T::from_sample_(mixer.sample());
         for channel in 0..channels {
+            // SAFETY: The loop bounds stay within the supplied sample count. Device alignment is immaterial.
             unsafe {
                 ptr.cast::<T>()
                     .add(frame * channels + channel)
@@ -132,7 +157,10 @@ unsafe fn render<T: dasp_sample::FromSample<f32> + Copy>(
 
 // GetMixFormat returns a complete WAVEFORMATEXTENSIBLE when the tag
 // indicates it. Keep the original pointer for access beyond the base header.
+/// # Safety
+/// Supply a readable base header and any extension indicated by its tag and size.
 unsafe fn format(mix: *const WAVEFORMATEX) -> Option<Render> {
+    // SAFETY: The caller keeps the complete format allocation alive during inspection.
     let f = unsafe { &*mix };
     let bits = f.wBitsPerSample;
     if f.nChannels == 0
@@ -146,6 +174,7 @@ unsafe fn format(mix: *const WAVEFORMATEX) -> Option<Render> {
         WAVE_FORMAT_PCM => false,
         WAVE_FORMAT_IEEE_FLOAT => true,
         WAVE_FORMAT_EXTENSIBLE if f.cbSize >= 22 => {
+            // SAFETY: The extensible tag and at least 22 extra bytes cover SubFormat.
             let sub = unsafe { (*mix.cast::<WAVEFORMATEXTENSIBLE>()).SubFormat };
             if sub == KSDATAFORMAT_SUBTYPE_PCM {
                 false
@@ -167,13 +196,16 @@ unsafe fn format(mix: *const WAVEFORMATEX) -> Option<Render> {
     })
 }
 
+/// Validated device geometry and its matching interleaved sample writer.
 struct DeviceFormat {
     rate: u32,
     channels: usize,
     render: Render,
 }
 
+/// Negotiate shared mode, retaining no pointers into the COM format allocation.
 fn initialize(client: &IAudioClient) -> Option<DeviceFormat> {
+    // SAFETY: GetMixFormat supplies the full COM allocation. Initialize borrows it before the single free.
     unsafe {
         let mix = client.GetMixFormat().ok()?;
         let rate = (*mix).nSamplesPerSec;
@@ -197,7 +229,10 @@ fn initialize(client: &IAudioClient) -> Option<DeviceFormat> {
     }
 }
 
+/// Fill only unused frames on each device notification, ending on stop or device error.
 fn play(shared: &Shared) -> Option<()> {
+    // SAFETY: COM is initialised on this worker and interfaces stay here. The event outlives the client.
+    // GetBuffer grants exclusive frames in the negotiated format until ReleaseBuffer.
     unsafe {
         let available = event()?;
         let devices: IMMDeviceEnumerator =
@@ -263,12 +298,14 @@ mod tests {
                     wBitsPerSample: bits as u16,
                     ..Default::default()
                 };
+                // SAFETY: Both test tags describe base headers with no extension.
                 let render = unsafe { format(&f) }.unwrap();
                 let (mut actual, mut reference) = (Mixer::new(rate), Mixer::new(rate));
                 let frames = rate as usize / 100;
                 let mut bytes = vec![0u8; frames * channels * bits / 8];
                 let mut audible = false;
                 for _ in 0..90 {
+                    // SAFETY: bytes uniquely owns the exact interleaved size for the selected renderer.
                     unsafe {
                         render(bytes.as_mut_ptr(), frames, channels, &mut actual);
                     }

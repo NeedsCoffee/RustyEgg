@@ -1,3 +1,5 @@
+//! Decimal scoring and the ranking editor. A qualifying row is inserted before the host supplies its name.
+
 use super::super::ranking::{Award, DigitChange};
 use super::Caption;
 use super::Game;
@@ -15,6 +17,7 @@ use super::trace_sites as sites;
 use crate::game::state::SpriteColour;
 
 // The first two digits of a player's eight-byte decimal score are hidden.
+/// Apply a decimal award and request a life on the qualifying carry.
 pub(super) fn add_score(g: &mut Game, award: Award) {
     g.state.colour = SpriteColour::MAGENTA;
     for change in g.state.score.award(award) {
@@ -49,6 +52,7 @@ pub(super) fn add_score(g: &mut Game, award: Award) {
     }
 }
 
+/// Erase and redraw a changed score position.
 fn score_digit(g: &mut Game, place: u8, old: u8, new: u8) {
     snapshot!(g, c = place >= 2);
     if place < 2 {
@@ -73,6 +77,8 @@ fn score_digit(g: &mut Game, place: u8, old: u8, new: u8) {
     g.cycles += 57 + 7 * u64::from(place + 1);
     snapshot!(g, x = g.nz(place));
 }
+
+/// Draw a decimal image at game coordinates.
 pub(super) fn draw_digit(g: &mut Game, x: u8, y: u8, digit: u8) {
     #[cfg(test)]
     g.push(digit);
@@ -96,6 +102,7 @@ pub(super) fn draw_digit(g: &mut Game, x: u8, y: u8, digit: u8) {
 // High scores consist of eight unpacked decimal digits and an eight-byte name.
 #[cfg(test)]
 pub(super) const SCORES: usize = 0x430;
+/// Populate the initial table before saved scores are restored.
 pub(super) fn seed_scores(g: &mut Game) {
     const STARTING_ROW: super::super::Ranking = super::super::Ranking {
         score: super::super::Score {
@@ -116,10 +123,13 @@ pub(super) fn seed_scores(g: &mut Game) {
     g.nz(g.state.counter);
     snapshot!(g, a = 1, y = 4, c = true);
 }
+
+/// Convert row index to a VDU coordinate.
 fn row_y(index: usize) -> u16 {
     704 - 48 * u16::try_from(index).unwrap()
 }
 
+/// Find the first strictly lower row so existing ties stay ahead.
 pub(super) fn find_score(g: &mut Game) -> Option<usize> {
     g.cycles += 5;
     let score = g.state.score;
@@ -162,6 +172,7 @@ pub(super) fn find_score(g: &mut Game) -> Option<usize> {
     None
 }
 
+/// Shift lower rows down, discarding the former last entry.
 fn insert_score(g: &mut Game, index: usize) {
     #[cfg(test)]
     let rank = u8::try_from(index).unwrap() + 1;
@@ -184,6 +195,8 @@ fn insert_score(g: &mut Game, index: usize) {
     }
     g.cycles += 77 + (last - index) as u64 * 611;
 }
+
+/// Render ranked scores with fixed-width names.
 pub(super) fn show_scores(g: &mut Game) {
     #[cfg(test)]
     {
@@ -272,6 +285,7 @@ pub(super) fn show_scores(g: &mut Game) {
     }
 }
 
+/// Choose between returning immediately and prompting for a qualifying name.
 pub(super) fn rank_score(g: &mut Game) -> Phase {
     let Some(index) = traced!(sites::RANK_SCORE_TO_FIND_SCORE, find_score(g)) else {
         return g.transition(ShowRanking, 19);
@@ -307,22 +321,26 @@ pub(super) fn rank_score(g: &mut Game) -> Phase {
     await_host(g, super::Request::KeyboardBarrier, FlushKeys, 10)
 }
 
+/// Cross the keyboard flush boundary before editing.
 pub(super) fn flush_keys(g: &mut Game) -> Phase {
     snapshot!(g, a = 15, x = g.nz(1));
     await_host(g, super::Request::KeyboardBarrier, DisableEscape, 10)
 }
 
+/// Prepare the name request after the Escape service.
 pub(super) fn disable_escape(g: &mut Game) -> Phase {
     snapshot!(g, a = 229, x = 1, y = g.nz(0));
     await_host(g, super::Request::KeyboardBarrier, ReadName, 12)
 }
 
+/// Suspend until the session submits the editor contents.
 pub(super) fn request_name(g: &mut Game) -> Phase {
     let operation = Request::Name;
     snapshot!(g, x = 157, y = 41, a = g.nz(0));
     await_host(g, operation, CopyName, 12)
 }
 
+/// Copy accepted bytes into the reserved row and continue to score commit.
 pub(super) fn copy_name(g: &mut Game) -> Phase {
     let index = g.name_row.take().expect("qualified score");
     #[cfg(test)]
@@ -352,6 +370,7 @@ pub(super) fn copy_name(g: &mut Game) -> Phase {
     CommitScore
 }
 
+/// Mirror reference addressing for a ranking row.
 #[cfg(test)]
 fn trace_score_row(g: &mut Game, rank: u8) {
     g.x = rank - 1;

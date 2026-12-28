@@ -1,3 +1,5 @@
+//! Collision grid shared by level construction and movement. Only the oracle build retains page padding.
+
 use super::assets::SpriteId;
 use super::state::SpriteColour;
 use bytemuck::Zeroable;
@@ -5,6 +7,7 @@ use bytemuck::Zeroable;
 #[cfg(not(test))]
 type BoardCells = [Tile; Board::WIDTH as usize * Board::HEIGHT as usize];
 
+/// 20 by 25 cells in row-major order, each spanning eight game units per axis.
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 #[cfg_attr(test, repr(transparent), derive(bytemuck::Pod))]
 pub(super) struct Board(
@@ -17,6 +20,7 @@ impl Board {
     pub(super) const TILE_SIZE: u8 = 8;
     pub(super) const AFTER_WRAP: u8 = 128 + Self::TILE_SIZE;
 
+    /// Resolve a side probe above or below the current row using byte wrap.
     pub(super) const fn side_row(row: u8, height: u8) -> u8 {
         match height {
             0..Self::TILE_SIZE => row,
@@ -28,18 +32,22 @@ impl Board {
     pub(super) const WIDTH: u8 = 20;
     pub(super) const HEIGHT: u8 = 25;
 
+    /// Remove terrain and pickups before rebuilding a layout.
     pub(super) fn clear(&mut self) {
         *self = Self::zeroed();
     }
 
+    /// Linearise board coordinates without range checks.
     pub(super) fn offset(x: u8, y: u8) -> usize {
         usize::from(y) * usize::from(Self::WIDTH) + usize::from(x)
     }
 
+    /// Read a known in-bounds coordinate.
     pub(super) fn tile(&self, x: u8, y: u8) -> Tile {
         self.at(Self::offset(x, y))
     }
 
+    /// Decode one linear cell, panicking outside the allocation.
     pub(super) const fn at(&self, index: usize) -> Tile {
         let cell = self.0[index];
         #[cfg(test)]
@@ -52,6 +60,7 @@ impl Board {
         }
     }
 
+    /// Replace one linear cell, preserving test byte encoding.
     pub(super) const fn store(&mut self, index: usize, tile: Tile) {
         #[cfg(test)]
         let tile = tile.byte();
@@ -59,6 +68,7 @@ impl Board {
     }
 }
 
+/// Select the independent egg or grain index space.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pickup {
     Egg,
@@ -66,12 +76,15 @@ pub(super) enum Pickup {
 }
 
 impl Pickup {
+    /// Select the object image for drawing and erasure.
     pub(super) const fn sprite(self) -> SpriteId {
         match self {
             Self::Egg => SpriteId::EGG,
             Self::Grain => SpriteId::GRAIN,
         }
     }
+
+    /// Select the XOR ink for this object.
     pub(super) const fn colour(self) -> SpriteColour {
         match self {
             Self::Egg => SpriteColour::YELLOW,
@@ -80,6 +93,7 @@ impl Pickup {
     }
 }
 
+/// Terrain combination or a pickup paired with its layout index.
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 #[repr(u8)]
 pub(super) enum Tile {
@@ -91,6 +105,7 @@ pub(super) enum Tile {
 }
 
 impl Tile {
+    /// Overlay a ladder while retaining platform contact.
     pub(super) fn with_ladder(self) -> Self {
         if self == Self::Empty {
             Self::Ladder
@@ -99,14 +114,17 @@ impl Tile {
         }
     }
 
+    /// Whether the cell supports the player.
     pub(super) const fn platform(self) -> bool {
         matches!(self, Self::Platform | Self::PlatformLadder)
     }
 
+    /// Whether climbing can continue through this cell.
     pub(super) const fn ladder(self) -> bool {
         matches!(self, Self::Ladder | Self::PlatformLadder)
     }
 
+    /// Resolve the original terrain image including the shared intersection code.
     pub(super) const fn terrain_sprite(self) -> Option<SpriteId> {
         match self {
             Self::Platform => Some(SpriteId::PLATFORM),
@@ -119,6 +137,7 @@ impl Tile {
 
 #[cfg(test)]
 impl Tile {
+    /// Decode the low terrain flags and high object index.
     const fn from_byte(value: u8) -> Self {
         match value {
             0 => Self::Empty,
@@ -130,6 +149,7 @@ impl Tile {
         }
     }
 
+    /// Pack the object index above the four terrain bits.
     pub(super) const fn byte(self) -> u8 {
         match self {
             Self::Empty => 0,

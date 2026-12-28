@@ -27,6 +27,7 @@ for path in [release / "rustyegg.wasm",
 # Local file URLs cannot reliably load sibling modules or fetch Wasm.
 # Embed every runtime asset so the extracted HTML works on its own.
 def data_url(filename, mime):
+    """Encode a site asset, compressing only the offline Wasm payload."""
     data = (site / filename).read_bytes()
     if mime == "application/gzip":
         data = gzip.compress(data, compresslevel=9, mtime=0)
@@ -35,6 +36,7 @@ def data_url(filename, mime):
 
 
 def embed(source, reference, replacement):
+    """Fail packaging if a renamed asset would leave an external dependency."""
     if reference not in source:
         raise ValueError(f"Missing offline asset reference to {reference}")
     return source.replace(reference, replacement)

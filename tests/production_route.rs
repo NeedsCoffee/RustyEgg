@@ -1,6 +1,9 @@
+//! Exercise the public library without the unit-test RAM representation or interpreter.
+
 use rustyegg::game::Game;
 // Integration tests use the production layout. The reference fingerprint
 // comes from the pre-conversion engine, including waits between game ticks.
+/// Fold bytes into the existing route fingerprint in observation order.
 fn record(hash: &mut u64, bytes: &[u8]) {
     for &byte in bytes {
         *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
@@ -44,6 +47,7 @@ fn production_route() {
     panic!("incomplete route after {} ticks", g.ticks);
 }
 
+/// Convert one recorded bit mask into held BBC codes.
 fn set_controls(g: &mut Game, mask: u8) {
     g.keys.clear();
     for (i, code) in [0x67, 0x66, 0x61, 0x41, 0x62].into_iter().enumerate() {

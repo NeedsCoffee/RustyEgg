@@ -1,22 +1,32 @@
+//! Packed BBC display memory. Sprite coordinates rise from the bottom while screen rows count down.
+
 //! BBC Mode 2 stores two interleaved pixels per byte in eight-scanline bands.
 pub(super) const INITIALISE: [u8; 4] = [22, 2, 5, 5];
 pub(super) const CLEAR_GRAPHICS: u8 = 16;
 pub(super) const RESET_WINDOWS: u8 = 26;
 pub(super) const BELL: u8 = 7;
+/// Logical pixels per scanline.
 pub const WIDTH: usize = 160;
+/// Logical scanlines per frame.
 pub const HEIGHT: usize = 256;
+/// Interleaved scanlines per character row.
 pub const BAND_HEIGHT: usize = 8;
+/// Packed bytes in one character row.
 pub const BAND_BYTES: usize = WIDTH / 2 * BAND_HEIGHT;
+/// Total packed bytes before desktop scaling.
 pub const SCREEN_BYTES: usize = WIDTH / 2 * HEIGHT;
 
+/// Locate the eight-byte column containing a pixel pair.
 pub(super) const fn column_offset(x: usize) -> usize {
     x / 2 * BAND_HEIGHT
 }
 
+/// Address a top-origin pixel pair within the interleaved image.
 pub(super) const fn offset(x: usize, y: usize) -> usize {
     y / BAND_HEIGHT * BAND_BYTES + column_offset(x) + y % BAND_HEIGHT
 }
 
+/// Advance a scanline and report a band boundary.
 pub(super) const fn next_row(offset: usize) -> (usize, bool) {
     let band_end = offset % BAND_HEIGHT == BAND_HEIGHT - 1;
     let stride = if band_end {
@@ -27,6 +37,7 @@ pub(super) const fn next_row(offset: usize) -> (usize, bool) {
     (offset + stride, band_end)
 }
 
+/// Graphics clipping limits for VDU operations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Window {
     left: usize,
@@ -44,6 +55,7 @@ impl Window {
     };
 }
 
+/// Stateful decoder for commands split across individual output bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Decoder {
     bytes: [u8; 10],
@@ -54,6 +66,7 @@ pub(super) struct Decoder {
 }
 
 impl Default for Decoder {
+    /// Start with the full drawing area.
     fn default() -> Self {
         Self {
             bytes: [0; 10],
@@ -66,9 +79,12 @@ impl Default for Decoder {
 }
 
 impl Decoder {
+    /// Whether the next byte starts a new operation.
     pub(super) const fn at_command_start(&self) -> bool {
         self.used == 0
     }
+
+    /// Collect parameters and execute a complete VDU operation.
     pub(super) fn write(&mut self, screen: &mut [u8; SCREEN_BYTES], b: u8) {
         self.bytes[self.used] = b;
         self.used += 1;
@@ -117,6 +133,7 @@ impl Decoder {
     }
 }
 
+/// Clear the selected region of packed display memory.
 fn clear_window(
     screen: &mut [u8; SCREEN_BYTES],
     Window {
@@ -134,12 +151,14 @@ fn clear_window(
     }
 }
 
+/// Spread colour bits into interleaved Mode 2 positions.
 fn packed_ink(ink: u8) -> u8 {
     (0..4).fold(0, |packed, bit| {
         packed | (((ink >> bit) & 1) << (2 * bit + 1))
     })
 }
 
+/// Rasterise a font glyph into packed screen bytes.
 pub(super) fn draw_character(
     screen: &mut [u8; SCREEN_BYTES],
     (x, y): (usize, usize),
@@ -163,6 +182,7 @@ pub(super) fn draw_character(
     }
 }
 
+/// Byte offset and pixel parity for sprite drawing.
 #[derive(Clone, Copy)]
 pub(super) struct PixelPosition {
     pub(super) offset: usize,
@@ -170,6 +190,7 @@ pub(super) struct PixelPosition {
 }
 
 impl PixelPosition {
+    /// Invert the vertical game coordinate before addressing screen memory.
     pub(super) fn from_game(x: u8, y: u8) -> Self {
         Self {
             offset: offset(usize::from(x), HEIGHT - 1 - usize::from(y)),
@@ -178,6 +199,7 @@ impl PixelPosition {
     }
 }
 
+/// Toggle a pixel without disturbing its neighbour.
 pub(super) fn xor_pixel(
     screen: &mut [u8; SCREEN_BYTES],
     base: usize,

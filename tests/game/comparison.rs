@@ -2,6 +2,7 @@
 use super::*;
 
 impl Game {
+    /// Check a native return against both continuation representations.
     pub(super) fn transition(&mut self, next: Phase, cycles: u64) -> Phase {
         self.cycles += cycles;
         let expected = self.continuations.pop().unwrap();
@@ -13,6 +14,7 @@ impl Game {
         assert_eq!(next, expected);
         next
     }
+    /// Consume a completed service using the selected engine’s stack.
     pub(super) fn after_request(&mut self) -> Phase {
         self.request = Request::None;
         if self.comparing_reference {
@@ -25,6 +27,7 @@ impl Game {
             .expect("missing host response phase");
         self.transition(next, 0)
     }
+    /// Unwind the saved attract-mode continuation.
     pub(super) fn exit_attract_mode(&mut self) {
         self.pending.menu = None;
         debug_assert_eq!(self.continuations.first(), Some(&Phase::ChoosePlayers));
@@ -33,37 +36,45 @@ impl Game {
         self.sp = self.x;
     }
 
+    /// Set zero and negative flags from one byte.
     pub(super) const fn nz(&mut self, v: u8) -> u8 {
         self.n = v >= 128;
         self.z = v == 0;
         v
     }
+    /// Write one byte into reference memory.
     pub(super) fn store(&mut self, address: usize, value: u8) {
         self.state[address] = value;
     }
+    /// Set comparison flags without storing the subtraction.
     pub(super) fn compare(&mut self, a: u8, b: u8) {
         self.c = a >= b;
         self.nz(a.wrapping_sub(b));
     }
+    /// Add a byte with carry and update flags.
     pub(super) fn add(&mut self, v: u8) {
         let sum = self.a as u16 + v as u16 + self.c as u16;
         self.c = sum > 255;
         self.a = self.nz(sum as u8);
     }
+    /// Shift or rotate one byte through carry.
     pub(super) fn shift(&mut self, v: u8, right: bool, rotate: bool) -> u8 {
         let carry = rotate && self.c;
         self.c = if right { v & 1 != 0 } else { v >= 128 };
         self.nz(if right { v >> 1 } else { v << 1 | carry as u8 })
     }
+    /// Read a reference pointer at the supplied offset.
     pub(super) fn ptr(&self, i: usize) -> usize {
         self.state[i] as usize + 256 * self.state[i + 1] as usize
     }
+    /// Record the native destination and corresponding BBC return.
     pub(super) fn trace_call(&mut self, next: Phase) {
         self.continuations.push(next);
         self.call(next.address() - 1);
     }
 
     // Decode the independent interpreter's stack for full-state comparison.
+    /// Reconstruct pending phase state for replay.
     pub(super) fn restore_continuations(&mut self) {
         self.continuations.clear();
         self.pending = phase::Pending::default();
@@ -74,35 +85,42 @@ impl Game {
         }
     }
 
+    /// Write one byte to the descending reference stack.
     pub(super) fn push(&mut self, b: u8) {
         self.state[256 + self.sp as usize] = b;
         self.sp = self.sp.wrapping_sub(1);
     }
+    /// Read one byte from the reference stack.
     pub(super) fn pop(&mut self) -> u8 {
         self.sp = self.sp.wrapping_add(1);
         self.state[256 + self.sp as usize]
     }
     // Preserve the stack bytes visible in the BBC RAM snapshot. Synchronous
     // calls return through Rust and never consult the saved address.
+    /// Trace a nested native call and restore the caller’s site.
     pub(super) fn invoke<T>(&mut self, address: u16, routine: impl FnOnce(&mut Self) -> T) -> T {
         self.call(address);
         let output = routine(self);
         self.sp = self.sp.wrapping_add(2);
         output
     }
+    /// Push a BBC subroutine return address.
     #[inline(never)]
     pub(super) fn call(&mut self, v: u16) {
         self.push((v >> 8) as u8);
         self.push(v as u8);
     }
+    /// Pop the saved address and advance past the call.
     pub(super) fn resume(&mut self) -> u16 {
         let lo = self.pop();
         u16::from_le_bytes([lo, self.pop()]) + 1
     }
+    /// Mirror one display service in the reference state.
     pub(super) fn display_byte(&mut self) {
         self.output_byte(self.a);
     }
 
+    /// Run both engines from cloned state and fail at the first observable divergence.
     pub(super) fn compare_step(&mut self) {
         let mut reference = self.clone();
         self.step_inner::<false>();
@@ -191,6 +209,7 @@ impl Game {
         }
     }
     // Translate the independent interpreter state only at the host boundary.
+    /// Translate a reference service entry into the shared host operation.
     pub(super) fn interpreter_request(&self) -> Request {
         let addr = usize::from(u16::from_le_bytes([self.x, self.y]));
         match (self.phase, self.a) {
@@ -207,6 +226,7 @@ impl Game {
         }
     }
 
+    /// Run one scheduler step in the selected comparison mode.
     pub(super) fn step_inner<const REFERENCE: bool>(&mut self) {
         self.comparing_reference = REFERENCE;
         self.advance_frame();
@@ -218,6 +238,7 @@ impl Game {
 
     // Reconstruct only the values live across a yield. At a partial menu
     // delay the high byte decrements when the low byte reaches zero.
+    /// Recover host bookkeeping from interpreter-visible registers and memory.
     pub(super) fn restore_scheduler(&mut self) {
         self.restore_continuations();
         let waiting_for = |phase| self.phase == phase || self.continuations.contains(&phase);
@@ -313,6 +334,7 @@ impl Game {
         }
     }
 
+    /// Capture phase-specific comparison state before dispatch.
     pub(super) fn before_phase(&mut self, p: Phase) {
         if matches!(p, ScoreInstructions | StartTimeout | Ready) && self.ticks == 0 {
             let p = p.address();

@@ -1,3 +1,5 @@
+//! Linux virtual terminal ownership. Save keyboard and line settings before changing either.
+
 use crate::keymap::{Key, SCANS};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,10 +15,12 @@ const K_MEDIUMRAW: i32 = 2;
 const F12: usize = 88;
 static STOP: AtomicBool = AtomicBool::new(false);
 
+/// Request shutdown without doing I/O from signal context.
 extern "C" fn stop(_: i32) {
     STOP.store(true, Ordering::Relaxed);
 }
 
+/// Capture errno immediately on a failed terminal operation.
 fn checked(status: i32) -> io::Result<()> {
     if status < 0 {
         Err(io::Error::last_os_error())
@@ -25,6 +29,7 @@ fn checked(status: i32) -> io::Result<()> {
     }
 }
 
+/// Map extended arrows separately from common set-1 positions.
 fn code(key: Key) -> usize {
     // The remaining keys in SCANS have identical Linux and PC set-1 codes.
     match key {
@@ -36,12 +41,14 @@ fn code(key: Key) -> usize {
     }
 }
 
+/// Retains partial medium-raw sequences across reads.
 struct Keys {
     state: crate::keymap::KeyState<128>,
     extended: u8,
 }
 
 impl Keys {
+    /// Begin with no held keys or pending extended bytes.
     fn new() -> Self {
         Self {
             state: crate::keymap::KeyState::new(),
@@ -49,6 +56,7 @@ impl Keys {
         }
     }
 
+    /// Discard unsupported extended codes without interpreting their payload as keys.
     fn feed(&mut self, byte: u8) {
         // Keycodes >= 128 are encoded as three bytes, possibly across reads.
         if self.extended > 0 {
@@ -65,6 +73,7 @@ impl Keys {
     }
 }
 
+/// Guard for restoring the active console even after partial activation.
 pub struct Terminal {
     saved: libc::termios,
     mode: i32,
@@ -73,12 +82,14 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    /// Reject redirected input and inactive or graphical terminals before taking over.
     pub fn open() -> io::Result<Self> {
         let mut vt = [0u16; 3];
         let mut display = 0i32;
         let mut mode = 0i32;
         let mut saved = std::mem::MaybeUninit::uninit();
         // fd 0 must be the active text VT, never a pty or a compositor's VT.
+        // SAFETY: VT_GETSTATE writes three shorts, mode queries write ints. Only assume termios after success.
         let saved = unsafe {
             checked(libc::ioctl(0, VT_GETSTATE, &mut vt)).map_err(|_| io::Error::other(
                 "Run from a local Linux text console (/dev/tty1 etc.), not a terminal window or SSH"))?;
@@ -103,10 +114,12 @@ impl Terminal {
         })
     }
 
+    /// Install stop handlers before entering raw keyboard and graphics modes.
     pub fn activate(&mut self) -> io::Result<()> {
         let mut raw = self.saved;
         // Install termination handlers before changing the VT. The main loop
         // performs all restoration outside signal context.
+        // SAFETY: The static C signal callback only sets an atomic flag. raw is initialised and mode setters take integers.
         unsafe {
             for signal in [
                 libc::SIGINT,
@@ -129,6 +142,7 @@ impl Terminal {
         }
     }
 
+    /// Clear press edges once and drain all immediately available input.
     pub fn read_keys(&mut self) -> io::Result<()> {
         self.keys.state.clear_edges();
         let mut bytes = [0; 256];
@@ -145,12 +159,17 @@ impl Terminal {
         Ok(())
     }
 
+    /// Return the held state after the last drain.
     pub fn down(&self, key: Key) -> bool {
         self.keys.state.held[code(key)]
     }
+
+    /// Return the down edge latched during this drain.
     pub fn pressed(&self, key: Key) -> bool {
         self.keys.state.pressed[code(key)]
     }
+
+    /// Recognise termination signals, F12 or left Ctrl+C.
     pub fn quit(&self) -> bool {
         STOP.load(Ordering::Relaxed)
             || self.keys.state.pressed[F12]
@@ -159,9 +178,11 @@ impl Terminal {
 }
 
 impl Drop for Terminal {
+    /// Attempt every restoration even if an earlier operation fails.
     fn drop(&mut self) {
         if self.active {
             // Try all three restorations even if one fails on hangup.
+            // SAFETY: Restore integer modes and pass the still-live saved termios by reference.
             unsafe {
                 for rc in [
                     libc::ioctl(0, KDSKBMODE, self.mode),

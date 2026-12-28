@@ -1,3 +1,5 @@
+//! Game actions issue timed note requests. Synthesis and device playback happen outside the game.
+
 use super::Action;
 use super::DEATH_NOTES;
 use super::Game;
@@ -8,14 +10,17 @@ use super::Phase::{self, DeathSound, EndMovementSound, LoseLife, NextNote, Updat
 use super::Phase::{self, *};
 use super::requests::sound;
 
+/// Select immediate noise pitch by pickup kind.
 pub(super) fn pickup_note(kind: super::Pickup) -> Note {
     Note::immediate_noise(3, if kind == super::Pickup::Grain { 5 } else { 6 }, 4)
 }
 
+/// Build the countdown cue.
 pub(super) const fn bonus_note() -> Note {
     Note::immediate_noise(1, 4, 1)
 }
 
+/// Issue one death note per request until the sequence hands off to life loss.
 pub(super) fn play_death_note(g: &mut Game, phase: Phase) -> Phase {
     let starting = phase == DeathSound;
     if starting {
@@ -47,6 +52,7 @@ pub(super) fn play_death_note(g: &mut Game, phase: Phase) -> Phase {
     sound(g, Note::queued_tone(2, pitch, duration), NextNote)
 }
 
+/// Gate footsteps on movement and schedule parity before selecting action pitch.
 pub(super) fn movement_sound(g: &mut Game) -> Phase {
     snapshot!(g, a = g.nz((g.state.motion.dx | g.state.motion.dy) as u8));
     if g.state.motion.dx == 0 && g.state.motion.dy == 0 {

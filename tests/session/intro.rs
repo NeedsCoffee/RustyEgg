@@ -1,3 +1,5 @@
+//! Check visible loader changes independently of the session poll clock.
+
 use super::*;
 
 #[test]

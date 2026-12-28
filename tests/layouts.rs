@@ -1,6 +1,9 @@
+//! Independent layout decoder for the recorded board images. Keep it separate from production drawing.
+
 const LEVELS: &[u8] = include_bytes!("fixtures/levels.bin");
 const SPRITES: &[u8] = include_bytes!("fixtures/sprites.bin");
 
+/// Reference board and screen reconstructed from fixture bytes.
 pub struct Layout {
     pub screen: [u8; 20480],
     pub cells: [u8; 512],
@@ -12,6 +15,7 @@ pub struct Layout {
 
 impl Layout {
     // &2E9C..&2F38, before the first input scan.
+    /// Place moving objects at their initial positions.
     pub fn draw_initial_actors(&mut self, round: u8) {
         if let Some(x) = self.lift {
             for y in [8, 90] {
@@ -32,6 +36,7 @@ impl Layout {
         self.draw(6, 60, 32, 32);
     }
     // &1902, &1987, &19DB. Two interleaved MODE 2 pixels per byte.
+    /// Toggle a fixture sprite directly in packed memory.
     fn draw(&mut self, id: usize, x: usize, y: usize, ink: u8) {
         let d = &SPRITES[id * 4..];
         let stride = (d[0] as usize).div_ceil(8);
@@ -47,10 +52,12 @@ impl Layout {
         }
     }
 
+    /// Draw one tile in game coordinates.
     fn tile(&mut self, x: u8, y: u8, id: usize, ink: u8) {
         self.draw(id, x as usize * 8, y as usize * 8 + 7, ink);
     }
 
+    /// Decode spans, items and actor starts from the selected layout record.
     pub fn new(index: usize, open: bool) -> Self {
         assert!(index < 8);
         let ptr = &LEVELS[index * 2..];
@@ -107,6 +114,7 @@ impl Layout {
         layout
     }
 }
+/// Address a board cell in row-major order.
 fn cell(x: u8, y: u8) -> usize {
     y as usize * 20 + x as usize
 }

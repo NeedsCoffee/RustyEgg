@@ -1,26 +1,38 @@
+//! Rasterise the opening graphics using build-time ring vertices and field-specific visibility limits.
+
 use crate::display::color;
 
 type Point = (i32, i32);
+/// One timed triangular ray and its initial clipping limit.
 struct Ray {
     field: usize,
     clip: i32,
     triangle: (i32, i32, i32, i32),
 }
+
+/// Intermediate indexed drawing surface before palette expansion.
 struct Canvas {
     ink: Vec<u8>,
 }
 impl Canvas {
+    /// Convert graphics coordinates to raster positions.
     const fn project(x: i32, y: i32) -> Point {
         (81 + x.div_euclid(8), 131 - y.div_euclid(4))
     }
+
+    /// Paint a horizontal interval in one colour.
     fn span(&mut self, y: i32, left: i32, right: i32, c: u8) {
         self.ink
             [usize::try_from(y * 160 + left).unwrap()..=usize::try_from(y * 160 + right).unwrap()]
             .fill(c);
     }
+
+    /// Draw a filled triangle over the available scanlines.
     fn triangle(&mut self, a: Point, b: Point, c: Point, ink: u8) {
         self.clipped_triangle(a, b, c, ink, 0..256);
     }
+
+    /// Walk edges and fill only lines already visible to the beam.
     fn clipped_triangle(
         &mut self,
         a: Point,
@@ -52,6 +64,8 @@ impl Canvas {
             }
         }
     }
+
+    /// Clip glyph rows independently to reproduce partial field updates.
     fn text(&mut self, x: i32, y: i32, s: &[u8], c: u8, clip: [i32; 7]) {
         for (i, &ch) in s.iter().enumerate() {
             let start = (ch as usize - 32) * 8;
@@ -68,6 +82,7 @@ impl Canvas {
         }
     }
 
+    /// Join successive precomputed ring vertices into filled strips.
     fn logo(&mut self) {
         let vertices = include_bytes!(concat!(env!("OUT_DIR"), "/logo.bin"))
             .as_chunks::<2>()
@@ -102,6 +117,7 @@ impl Canvas {
         }
     }
     // Lines 350-480 switch to the text origin and draw the large A and F.
+    /// Draw the large lettering using the alternate text origin.
     fn banner(&mut self) {
         for y in 22..=57 {
             let w = match y {
@@ -145,6 +161,7 @@ impl Canvas {
         }
     }
     // DATA 780-930. Each triangle ends on the 45-degree diagonal.
+    /// Reveal the diagonal rays at their recorded fields.
     fn rays(&mut self, t: usize) {
         // Field, first visible line, triangle coordinates.
         let rays = [
@@ -249,6 +266,8 @@ impl Canvas {
         }
     }
 }
+
+/// Compose the graphics for the selected loader field.
 pub fn draw(p: &mut [u32], t: usize) {
     let mut c = Canvas {
         ink: vec![0; 160 * 256],
@@ -310,6 +329,7 @@ pub fn draw(p: &mut [u32], t: usize) {
     expand_palette(c, p, t);
 }
 
+/// Resolve ink to output pixels including the mid-field palette switch.
 fn expand_palette(c: Canvas, p: &mut [u32], t: usize) {
     for (i, ink) in c.ink.into_iter().enumerate() {
         // The blue palette entry takes effect during the scan of field 522.

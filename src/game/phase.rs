@@ -1,3 +1,6 @@
+//! Resume points replace the BBC call stack in production. Test builds also name interpreter-only addresses.
+
+/// Next unit of work, including host service boundaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
     ShowBindings,
@@ -159,6 +162,7 @@ pub(super) enum Phase {
 #[cfg(test)]
 include!("../../tests/game/phase_trace.rs");
 
+/// Attract screen to resume after the demo.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum DemoScreen {
     #[default]
@@ -167,6 +171,7 @@ pub(super) enum DemoScreen {
 }
 
 impl DemoScreen {
+    /// Select the return phase for this attract screen.
     pub(super) const fn resume(self) -> Phase {
         match self {
             Self::Scores => Phase::ScoreDemo,
@@ -175,6 +180,7 @@ impl DemoScreen {
     }
 }
 
+/// Reason for placing the player.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum SpawnDestination {
     Play,
@@ -182,6 +188,7 @@ pub(super) enum SpawnDestination {
 }
 
 impl SpawnDestination {
+    /// Resume either the demo or a live round.
     pub(super) const fn resume(self) -> Phase {
         match self {
             Self::Play => Phase::ClearEscape,
@@ -190,6 +197,7 @@ impl SpawnDestination {
     }
 }
 
+/// Screen waiting for the next menu input scan.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum MenuWait {
     Scores,
@@ -199,6 +207,7 @@ pub(super) enum MenuWait {
 }
 
 impl From<MenuWait> for Phase {
+    /// Recover the phase associated with a menu wait.
     fn from(wait: MenuWait) -> Self {
         match wait {
             MenuWait::Scores => Self::ScoreWait,
@@ -211,6 +220,7 @@ impl From<MenuWait> for Phase {
 
 // Only operations with multiple possible destinations need runtime state.
 // Each can be pending at most once, even when a demo pauses for sound or input.
+/// Outstanding continuations and indices for multi-step input.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Pending {
     #[cfg(test)]
@@ -231,6 +241,7 @@ pub(super) struct Pending {
 // Reconstruct pending operations from the independent interpreter trace.
 #[cfg(test)]
 impl Pending {
+    /// Reconstruct typed return slots from a comparison stack destination.
     pub(super) fn restore_destination(&mut self, next: Phase) {
         use Phase::*;
         let slot = match next {

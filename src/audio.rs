@@ -1,3 +1,5 @@
+//! Mix loader and gameplay on separate timelines. Device callbacks consume mono samples at their negotiated rate.
+
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rustyegg::game::Note;
@@ -5,6 +7,7 @@ use std::collections::VecDeque;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use std::sync::mpsc::{self, Sender};
 
+/// Amplitude envelope segment selected on a service interrupt.
 #[derive(Clone, Copy, Default)]
 enum Stage {
     #[default]
@@ -24,6 +27,7 @@ const ENVELOPES: [Envelope; 3] = {
     ]
 };
 
+/// One-based game identifiers mapped to the three stored records.
 #[derive(Clone, Copy, PartialEq)]
 enum EnvelopeId {
     Movement,
@@ -32,6 +36,7 @@ enum EnvelopeId {
 }
 
 impl EnvelopeId {
+    /// Reject envelope numbers outside the game data.
     fn from_number(number: u8) -> Self {
         match number {
             1 => Self::Movement,
@@ -42,6 +47,7 @@ impl EnvelopeId {
     }
 }
 
+/// Signed amplitude slopes and targets from a BBC envelope.
 struct Envelope {
     deltas: [i8; 4],
     peak: i32,
@@ -50,6 +56,7 @@ struct Envelope {
 
 impl Envelope {
     // BBC ENVELOPE records end with four signed increments and two biased targets.
+    /// Read the amplitude tail of a fourteen-byte record.
     const fn decode(record: &[u8; 14]) -> Self {
         Self {
             deltas: [
@@ -63,6 +70,7 @@ impl Envelope {
         }
     }
 
+    /// Apply one slope and transition at the appropriate target.
     fn advance(&self, stage: &mut Stage, volume: &mut i32) {
         let delta = i32::from(self.deltas[*stage as usize]);
         *volume = (*volume + delta).clamp(0, 127);
@@ -78,6 +86,7 @@ impl Envelope {
     }
 }
 
+/// One channel with pending notes and current envelope progress.
 #[derive(Default)]
 struct Voice {
     queue: VecDeque<Note>,
@@ -88,6 +97,7 @@ struct Voice {
     volume: i32,
 }
 impl Voice {
+    /// Replace pending notes when the channel flush bit is set.
     fn enqueue(&mut self, note: Note) {
         if note.flushes_queue() {
             self.queue.clear();
@@ -96,6 +106,8 @@ impl Voice {
         }
         self.queue.push_back(note);
     }
+
+    /// Return the delay this voice adds to the interrupt’s running write offset.
     fn service_latency(&self, noise: bool, attack: bool, recent_pitch: bool) -> u64 {
         match (noise, attack) {
             (true, true) => 250,
@@ -107,6 +119,7 @@ impl Voice {
         }
     }
 
+    /// Start queued notes and advance amplitude and duration once per interrupt.
     fn service(&mut self, noise: bool) {
         if self.remaining == 0 {
             if let Some(note) = self.queue.pop_front() {
@@ -135,6 +148,7 @@ impl Voice {
 }
 
 use crate::chip::Chip;
+/// Chip clock, voices and delayed register writes.
 struct Synth {
     chip: Chip,
     voices: [Voice; 4],
@@ -146,6 +160,7 @@ struct Synth {
 }
 impl Synth {
     const INITIAL_PHASE: u64 = 1_600;
+    /// Start with captured gameplay divider phases.
     fn new() -> Self {
         Self {
             chip: Chip::gameplay_start(),
@@ -157,9 +172,13 @@ impl Synth {
             last_pitch_change: None,
         }
     }
+
+    /// Route a note to its mapped chip voice.
     fn enqueue(&mut self, note: Note) {
         self.voices[note.voice()].enqueue(note);
     }
+
+    /// Schedule register changes in interrupt order with per-voice latency.
     fn service(&mut self) {
         // Sample offsets from the 100 Hz IRQ. Starting notes incurs
         // extra MOS buffer and pitch lookup work before the first write.
@@ -199,6 +218,8 @@ impl Synth {
             }
         }
     }
+
+    /// Service queues before applying writes due on this chip tick.
     fn apply_events(&mut self) {
         if self.clock.is_multiple_of(SERVICE) {
             self.service();
@@ -210,10 +231,15 @@ impl Synth {
         }
     }
 }
+
+/// Messages sent by the session in simulation order.
 #[derive(Clone, Copy)]
 pub enum Command {
+    /// Stop consuming loader samples immediately.
     SkipIntro,
+    /// Arm gameplay after a buffer plus one service interval.
     Begin,
+    /// Absolute simulation time in milliseconds and its note.
     Sound(u64, Note),
 }
 
@@ -222,10 +248,12 @@ pub enum Command {
 pub const SERVICE: u64 = crate::chip::CLOCK_HZ as u64 * Note::SERVICE_MS as u64 / 1000;
 const LOADER_SAMPLES: u64 = crate::intro::LAST_FIELD as u64 * crate::intro::audio::SAMPLE_HZ as u64
     / crate::intro::FIELD_HZ as u64;
+/// Map milliseconds to the strictly following service boundary in chip ticks.
 fn service_time(ms: u64) -> u64 {
     (ms / u64::from(Note::SERVICE_MS) + 1) * SERVICE
 }
 
+/// Device-rate converter with a fractional phase and ordered note deadlines.
 struct Output {
     synth: Synth,
     queue: VecDeque<(u64, Note)>,
@@ -234,6 +262,7 @@ struct Output {
     rate: u32,
 }
 impl Output {
+    /// Initialise for a positive device rate no higher than the chip clock.
     fn new(rate: u32) -> Self {
         Self {
             synth: Synth::new(),
@@ -243,11 +272,15 @@ impl Output {
             rate,
         }
     }
+
+    /// Queue a simulation timestamp in milliseconds for the next service.
     fn schedule(&mut self, time: u64, note: Note) {
         let due = service_time(time);
         self.next_event = self.next_event.min(due);
         self.queue.push_back((due, note));
     }
+
+    /// Admit due notes and locate the next interrupt or earlier register write.
     fn process_events(&mut self) {
         let clock = self.synth.clock;
         while let Some((_, note)) = self.queue.pop_front_if(|v| v.0 <= clock) {
@@ -261,6 +294,8 @@ impl Output {
             self.next_event = self.next_event.min(write);
         }
     }
+
+    /// Average one device interval, splitting at every pending chip event.
     fn sample(&mut self) -> f32 {
         let mut sum = 0.;
         let count = (crate::chip::CLOCK_HZ - self.phase).div_ceil(self.rate);
@@ -280,6 +315,7 @@ impl Output {
     }
 }
 
+/// Sequential mono source shared by all output backends.
 pub struct Mixer {
     output: Output,
     running: bool,
@@ -289,6 +325,7 @@ pub struct Mixer {
 }
 
 impl Mixer {
+    /// Prepare loader and gameplay for a positive rate up to 500 kHz.
     pub fn new(rate: u32) -> Self {
         Self {
             output: Output::new(rate),
@@ -298,6 +335,8 @@ impl Mixer {
             position: Some(0),
         }
     }
+
+    /// Apply a command using the current buffer length in frames for startup preroll.
     pub fn command(&mut self, command: Command, frames: usize) {
         match command {
             Command::SkipIntro => self.position = None,
@@ -309,6 +348,8 @@ impl Mixer {
             Command::Sound(ms, note) => self.output.schedule(ms, note),
         }
     }
+
+    /// Return the next loader, silence or gameplay sample and advance that timeline.
     pub fn sample(&mut self) -> f32 {
         if let Some(position) = self.position {
             let index = position / u64::from(self.output.rate);
@@ -328,6 +369,7 @@ impl Mixer {
 
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 type Playback = (cpal::Stream, Sender<Command>);
+/// Start the default CPAL stream and return its command sender or a device error.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 #[inline(never)]
 pub fn start() -> Result<Playback, String> {
@@ -379,6 +421,7 @@ pub fn start() -> Result<Playback, String> {
     Ok((stream, tx))
 }
 
+/// Convert mono output to the callback sample type and replicate across channels.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 fn render_samples<T: cpal::SizedSample + cpal::FromSample<f32>>(
     data: &mut cpal::Data,

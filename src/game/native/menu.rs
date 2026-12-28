@@ -1,3 +1,5 @@
+//! Boot and attract-mode continuations allow keyboard waits and demos to span multiple host steps.
+
 use super::super::{
     input::Bindings,
     phase::{DemoScreen, MenuWait},
@@ -24,6 +26,7 @@ use super::trace_sites as sites;
 
 // Boot, player selection and attract-mode screens. OS key scans may
 // yield to the host, so resume at the exact poll following each wait.
+/// Request keyboard configuration before setting up the display.
 pub(super) fn boot(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(Attract);
@@ -32,6 +35,7 @@ pub(super) fn boot(g: &mut Game) -> Phase {
     await_host(g, super::Request::KeyboardBarrier, Configured, 12)
 }
 
+/// Write default controls and scores before applying saved records.
 pub(super) fn initialise(g: &mut Game) -> Phase {
     #[cfg(test)]
     let mut calls = sites::INIT_DISPLAY.into_iter();
@@ -46,6 +50,7 @@ pub(super) fn initialise(g: &mut Game) -> Phase {
     FirstEnvelope
 }
 
+/// Program logical colours in descending order.
 pub(super) fn set_palette(g: &mut Game) -> Phase {
     for (i, &colour) in PALETTE.iter().enumerate().rev() {
         let entry = [u8::try_from(i).unwrap(), colour];
@@ -68,6 +73,7 @@ pub(super) fn set_palette(g: &mut Game) -> Phase {
     g.transition(Attract, 538)
 }
 
+/// Show the player count prompt.
 pub(super) fn choose_players(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(AnnouncePlayer);
@@ -81,6 +87,7 @@ pub(super) fn choose_players(g: &mut Game) -> Phase {
     StartTimeout
 }
 
+/// Start the finite selection poll budget.
 pub(super) const fn start_timeout(g: &mut Game) -> Phase {
     g.player_polls = timing::PLAYER_SELECTION_POLLS;
     #[cfg(test)]
@@ -92,10 +99,12 @@ pub(super) const fn start_timeout(g: &mut Game) -> Phase {
     PollPlayers
 }
 
+/// Begin checking numeric keys from one.
 pub(super) fn poll_players(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::One, OnePlayer)
 }
 
+/// Accept the first chosen count or return to attract mode on timeout.
 pub(super) fn check_player_count(
     g: &mut Game,
     number: u8,
@@ -136,11 +145,13 @@ pub(super) fn check_player_count(
     Attract
 }
 
+/// Prepare records before announcing the first player.
 pub(super) fn start_players(g: &mut Game) -> Phase {
     initialise_players(g);
     g.transition(AnnouncePlayer, 0)
 }
 
+/// Start the title cycle.
 pub(super) fn attract(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(ChoosePlayers);
@@ -154,6 +165,7 @@ pub(super) fn attract(g: &mut Game) -> Phase {
     HighScores
 }
 
+/// Draw the ranking portion of attract mode.
 pub(super) fn display_high_scores(g: &mut Game) -> Phase {
     at_site!(
         g,
@@ -166,6 +178,7 @@ pub(super) fn display_high_scores(g: &mut Game) -> Phase {
     ScoreInstructions
 }
 
+/// Add prompts for the current attract screen.
 pub(super) fn show_instructions(g: &mut Game, screen: DemoScreen) -> Phase {
     traced!(
         sites::INSTRUCTIONS[usize::from(screen == DemoScreen::Scores)],
@@ -185,6 +198,7 @@ pub(super) fn show_instructions(g: &mut Game, screen: DemoScreen) -> Phase {
     wait_for_menu_input(g, next, 17)
 }
 
+/// Prepare a timed demo for the selected screen.
 pub(super) fn begin_demo(g: &mut Game, screen: DemoScreen) -> Phase {
     snapshot!(g, a = g.nz(20));
     g.attract_wait = 20;
@@ -200,6 +214,7 @@ pub(super) fn begin_demo(g: &mut Game, screen: DemoScreen) -> Phase {
     wait_for_menu_input(g, next, 11)
 }
 
+/// Continue polling or advance to the next attract screen when its wait expires.
 pub(super) fn wait_for_start(g: &mut Game, wait: MenuWait) -> Phase {
     g.attract_wait -= 1;
     #[cfg(test)]
@@ -242,6 +257,7 @@ pub(super) fn wait_for_start(g: &mut Game, wait: MenuWait) -> Phase {
     }
 }
 
+/// Reuse level construction and spawn with a demo return point.
 pub(super) fn demo(g: &mut Game) -> Phase {
     g.state.level = traced!(sites::DEMO_TO_RANDOM_BYTE, random_byte(g)) % super::LAYOUT_COUNT;
     g.state.layout = g.state.level;
@@ -254,6 +270,7 @@ pub(super) fn demo(g: &mut Game) -> Phase {
     Spawn
 }
 
+/// Prioritise starting a game over redefining keys.
 pub(super) fn check_start(g: &mut Game) -> Phase {
     snapshot!(g, c = true);
     if !std::mem::take(&mut g.keyboard.pressed) {
@@ -265,6 +282,7 @@ pub(super) fn check_start(g: &mut Game) -> Phase {
     g.transition(ChoosePlayers, 15)
 }
 
+/// Enter binding setup or begin the next delay.
 pub(super) fn check_redefine(g: &mut Game) -> Phase {
     snapshot!(g, c = true);
     if !std::mem::take(&mut g.keyboard.pressed) {
@@ -280,6 +298,7 @@ pub(super) fn check_redefine(g: &mut Game) -> Phase {
     Redefine
 }
 
+/// Request the fixed start key.
 pub(super) fn menu_input(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(StartDelay);
@@ -287,12 +306,14 @@ pub(super) fn menu_input(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::Start, CheckStart)
 }
 
+/// Begin the simulated menu wait loop.
 pub(super) const fn start_delay(g: &mut Game) -> Phase {
     snapshot!(g, x = 0, y = g.nz(0));
     g.cycles += 4;
     MenuDelay
 }
 
+/// Record the original menu return address for comparison.
 #[cfg(test)]
 fn wait_for_menu_input(g: &mut Game, screen: MenuWait, cycles: u64) -> Phase {
     g.trace_call(screen.into());
@@ -302,6 +323,7 @@ fn wait_for_menu_input(g: &mut Game, screen: MenuWait, cycles: u64) -> Phase {
 #[cfg(not(test))]
 use queue_menu_wait as wait_for_menu_input;
 
+/// Save the screen continuation before polling.
 const fn queue_menu_wait(
     g: &mut Game,
     #[cfg(test)] screen: Phase,
@@ -313,6 +335,7 @@ const fn queue_menu_wait(
     MenuInput
 }
 
+/// Advance whole delay iterations through the cycle budget and resume on completion.
 pub(in crate::game) fn advance_delay(g: &mut Game, budget: u64) -> Phase {
     let (end, cost) = timing::menu_delay(u64::from(g.menu_ticks), budget);
     g.cycles += cost;

@@ -1,9 +1,12 @@
+//! Loader register events drive the shared chip before the gameplay mixer takes over.
+
 use num_traits::ToPrimitive;
 // CHUCKIE lines 50-70, 580-590, 640 and 680-700. The first envelope
 // falls for 64 steps and repeats. The second rises every fifth IRQ.
 use crate::chip::{CLOCK_HZ, Chip};
 pub const SAMPLE_HZ: u32 = 24_000;
 
+/// Expand loader sound commands into clock-indexed chip writes.
 fn commands() -> Vec<(u32, u8)> {
     let mut writes = Vec::with_capacity(2871);
     writes.push((146_143, 0x9f)); // End the MOS boot beep.
@@ -68,6 +71,7 @@ fn commands() -> Vec<(u32, u8)> {
     writes
 }
 
+/// Forward-only source with one retained signed sample for rate conversion.
 pub struct LoaderAudio {
     chip: Chip,
     writes: std::iter::Peekable<std::vec::IntoIter<(u32, u8)>>,
@@ -77,6 +81,7 @@ pub struct LoaderAudio {
     last: i8,
 }
 impl LoaderAudio {
+    /// Start at the boot beep with a fresh write schedule.
     pub fn new() -> Self {
         Self {
             chip: Chip::loader_start(),
@@ -88,6 +93,7 @@ impl LoaderAudio {
         }
     }
     // The device can repeat or skip 24 kHz samples. Clock the chip once per source sample.
+    /// Read a nondecreasing source index, repeating or advancing as needed.
     pub fn sample_at(&mut self, index: usize) -> i8 {
         while self.produced <= index {
             self.last = self.next();
@@ -95,6 +101,8 @@ impl LoaderAudio {
         }
         self.last
     }
+
+    /// Apply writes before their chip ticks and quantise the average to signed 8-bit audio.
     fn next(&mut self) -> i8 {
         let mut sum = 0.;
         let mut count = 0;

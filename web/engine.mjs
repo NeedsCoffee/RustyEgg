@@ -27,6 +27,7 @@ export async function readGameBytes(response) {
 
 export async function createGame(bytes, storage, warn) {
     const keys = new Map();
+    // A Wasm allocation can replace memory.buffer between calls.
     function view(ptr, length) {
         return new Uint8Array(game.memory.buffer, ptr, length);
     }

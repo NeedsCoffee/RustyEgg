@@ -6,6 +6,7 @@ import subprocess
 
 
 def build(target=None, *, native_windows=False, linux_console=False):
+    """Build an isolated target profile and return its release directory."""
     toolchain = "+" + os.environ.get("RUSTYEGG_NIGHTLY", "nightly")
     if target is None:
         target = subprocess.check_output(

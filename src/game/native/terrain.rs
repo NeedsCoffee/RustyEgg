@@ -1,7 +1,10 @@
+//! Timed access to the logical board. Reads outside the playfield are empty and writes require valid coordinates.
+
 #[cfg(test)]
 use super::trace_sites as sites;
 use super::{Board, Game, Tile, timing};
 
+/// Reject out-of-bounds probes before indexing the board.
 fn read_tile(g: &mut Game, x: u8, y: u8) -> Tile {
     if y >= Board::HEIGHT || x >= Board::WIDTH {
         g.cycles += if y >= Board::HEIGHT { 13 } else { 17 };
@@ -14,11 +17,15 @@ fn read_tile(g: &mut Game, x: u8, y: u8) -> Tile {
     snapshot!(g, a = g.nz(tile.byte()));
     tile
 }
+
+/// Write a known in-bounds cell and charge the address-dependent cost.
 pub(super) fn store_tile(g: &mut Game, x: u8, y: u8, tile: Tile) {
     let index = traced!(sites::STORE_TILE_TO_TILE_INDEX, tile_index(g, x, y));
     g.cycles += timing::tile_write(index);
     g.state.board.store(index, tile);
 }
+
+/// Compute a row-major index while tracing the reference byte arithmetic.
 pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
     let row = Board::offset(0, y);
     let index = row + usize::from(x);
@@ -43,6 +50,8 @@ pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
     }
     index
 }
+
+/// Read terrain at a game probe site with its caller context.
 pub(super) fn probe(g: &mut Game, x: u8, y: u8) -> Tile {
     #[cfg(test)]
     let call = g.trace_site;

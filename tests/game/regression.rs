@@ -1,3 +1,5 @@
+//! Recorded inputs and snapshots exercise the host and engine together, including waits between ticks.
+
 use super::*;
 
 #[test]
@@ -78,6 +80,7 @@ fn replay() {
 fn transitions() {
     check_replay(true);
 }
+/// Replay captured input and compare the chosen gameplay or transition records.
 #[cfg(test)]
 fn check_replay(transitions: bool) {
     let data = std::fs::read(if transitions {

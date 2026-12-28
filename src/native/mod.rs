@@ -1,3 +1,5 @@
+//! Windows host without minifb. Each poll releases the session before dispatching window messages.
+
 mod files;
 mod sound;
 mod window;
@@ -6,6 +8,7 @@ use crate::{Game, Session, display, keymap, placement, scores, wait_for_poll};
 use std::{process::ExitCode, time::Instant};
 use window::Title;
 
+/// Restore per-user state, start optional playback and pump the window until destruction.
 pub fn run() -> ExitCode {
     placement::enable_dpi_awareness();
     let mut game = Game::desktop();

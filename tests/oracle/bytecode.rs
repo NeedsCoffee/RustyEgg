@@ -1,13 +1,12 @@
-// Compile the checked-in straight-line translation, keeping the original
-// addresses at every boundary observed by Game::step and the MOS hooks.
+//! Compile the checked-in translation while preserving addresses at game and MOS boundaries.
 use proc_macro::TokenStream;
 
+/// Append a little-endian operand in interpreter read order.
 fn word(bytes: &mut Vec<u8>, value: u16) {
     bytes.extend(value.to_le_bytes());
 }
 
-// Factor out operands, leaving cycle costs, flag handling and page-crossing
-// expressions in the shared Rust operation. Identical operations get one opcode.
+/// Extract operands so statements with identical flag and timing logic share one opcode.
 fn encode(line: &str, bytes: &mut Vec<u8>) -> String {
     let mut op = line.to_owned();
     if let Some((_, rest)) = line.split_once("g.call(") {
@@ -69,6 +68,7 @@ fn encode(line: &str, bytes: &mut Vec<u8>) -> String {
     op
 }
 
+/// Emit the block map, bytecode and dispatch loop from the exact translator syntax.
 #[proc_macro]
 pub fn interpreter(_: TokenStream) -> TokenStream {
     let source = include_str!("logic.rs");

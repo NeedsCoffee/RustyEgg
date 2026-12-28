@@ -1,3 +1,5 @@
+//! Binding prompts, pause and movement scans share a single pending keyboard response.
+
 use super::super::input::MatrixKey;
 use super::super::input::{Control, Modifier};
 use super::Caption;
@@ -19,6 +21,7 @@ use super::trace_sites as sites;
 
 use crate::game::input::Controls;
 
+/// Select the key listing or interactive rebinding screen.
 pub(super) fn display_bindings(g: &mut Game, phase: Phase) -> Phase {
     let show = phase == ShowBindings;
     at_site!(
@@ -43,11 +46,13 @@ pub(super) fn display_bindings(g: &mut Game, phase: Phase) -> Phase {
     )
 }
 
+/// Render configured keys for the attract sequence.
 pub(super) fn list_bindings(g: &mut Game) -> Phase {
     show_bindings(g);
     g.transition(KeyInstructions, 0)
 }
 
+/// Initialise the first key prompt.
 pub(super) fn begin_binding(g: &mut Game) -> Phase {
     #[cfg(test)]
     {
@@ -67,6 +72,7 @@ pub(super) fn begin_binding(g: &mut Game) -> Phase {
     AskUp
 }
 
+/// Request a separate Shift or Control reading.
 pub(super) fn scan_modifier(g: &mut Game, modifier: Modifier) -> Phase {
     let operation = Request::Modifier(modifier as u8);
     snapshot!(
@@ -90,6 +96,7 @@ pub(super) fn scan_modifier(g: &mut Game, modifier: Modifier) -> Phase {
     )
 }
 
+/// Prefer held modifiers before ordinary matrix keys.
 pub(super) fn check_modifier(g: &mut Game, modifier: Modifier) -> Phase {
     snapshot!(g, a = g.nz(g.x));
     if !std::mem::take(&mut g.keyboard.pressed) {
@@ -107,12 +114,14 @@ pub(super) fn check_modifier(g: &mut Game, modifier: Modifier) -> Phase {
     ValidateBinding
 }
 
+/// Request the first key in host scan order.
 pub(super) fn scan_keyboard(g: &mut Game) -> Phase {
     let operation = Request::FirstKey;
     snapshot!(g, a = g.nz(122));
     await_host(g, operation, CheckKeyboard, 8)
 }
 
+/// Retry empty scans before validating a candidate.
 pub(super) fn check_keyboard(g: &mut Game) -> Phase {
     snapshot!(g, c = g.x == 255);
     let empty = g.keyboard.selected.is_none();
@@ -120,6 +129,7 @@ pub(super) fn check_keyboard(g: &mut Game) -> Phase {
     if empty { ScanShift } else { ValidateBinding }
 }
 
+/// Ring the display bell and restart the same prompt.
 pub(super) fn reject_binding(g: &mut Game) -> Phase {
     at_site!(
         g,
@@ -130,10 +140,12 @@ pub(super) fn reject_binding(g: &mut Game) -> Phase {
     ScanShift
 }
 
+/// Recheck the pause key before testing abort.
 pub(super) fn poll_resume(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::Pause, CheckResume)
 }
 
+/// Which keyboard response the pause loop is processing.
 #[derive(PartialEq, Clone, Copy)]
 pub(super) enum PauseCheck {
     Pause,
@@ -141,6 +153,7 @@ pub(super) enum PauseCheck {
     Quit,
 }
 
+/// Branch to normal input, paused scanning or a latched quit action.
 pub(super) fn check_pause_key(g: &mut Game, phase: PauseCheck) -> Phase {
     snapshot!(g, c = true);
     if !std::mem::take(&mut g.keyboard.pressed) {
@@ -163,11 +176,13 @@ pub(super) fn check_pause_key(g: &mut Game, phase: PauseCheck) -> Phase {
     }
 }
 
+/// Route the next completed scan to the unpause check.
 pub(super) const fn poll_while_paused(g: &mut Game) -> Phase {
     g.pending.paused = true;
     ReadControls
 }
 
+/// Stay paused until a movement binding is active.
 pub(super) fn check_unpause(g: &mut Game) -> Phase {
     g.cycles += 5;
     if g.state.input.idle() {
@@ -178,12 +193,14 @@ pub(super) fn check_unpause(g: &mut Game) -> Phase {
     }
 }
 
+/// Clear the accumulated bitfield before scanning five controls.
 pub(super) fn read_controls(g: &mut Game) -> Phase {
     g.state.input = Controls::default();
     g.cycles += 10;
     poll_control(g)
 }
 
+/// Merge the last response and advance the scan or resume movement.
 pub(super) fn apply_binding(g: &mut Game) -> Phase {
     let index = g.pending.control_index;
     if std::mem::take(&mut g.keyboard.pressed) {
@@ -217,6 +234,7 @@ pub(super) fn apply_binding(g: &mut Game) -> Phase {
 const CONTROL_RETURNS: [Phase; 5] = [ReadLeft, ReadDown, ReadUp, ReadJump, EndControls];
 
 // Each keyboard response can end a host frame, including while paused.
+/// Request the control at the current polling index.
 fn poll_control(g: &mut Game) -> Phase {
     let index = g.pending.control_index;
     let code = g.state.bindings.key(Control::POLL[index]);
@@ -234,6 +252,7 @@ fn poll_control(g: &mut Game) -> Phase {
 #[cfg(test)]
 const BINDING_RETURNS: [Phase; 5] = [SaveUp, SaveDown, SaveLeft, SaveRight, SaveJump];
 
+/// Prepare a prompt and its test return point.
 #[cfg(test)]
 pub(super) fn start_binding(g: &mut Game, index: usize) -> Phase {
     g.trace_call(BINDING_RETURNS[index]);
@@ -243,6 +262,7 @@ pub(super) fn start_binding(g: &mut Game, index: usize) -> Phase {
 #[cfg(not(test))]
 pub(super) use select_prompt as start_binding;
 
+/// Retain the prompt index across modifier scans.
 pub(super) const fn select_prompt(g: &mut Game, index: usize) -> Phase {
     g.pending.prompt_index = index;
     g.cycles += 6;
@@ -252,6 +272,7 @@ pub(super) const fn select_prompt(g: &mut Game, index: usize) -> Phase {
 const RESERVED_H: u8 = FixedKey::Pause as u8;
 
 // The reserved key is checked after the previously accepted bindings.
+/// Reject duplicates and reserved H, applying matrix conflicts only in BBC mode.
 pub(super) fn validate_binding(g: &mut Game) -> Phase {
     let code = g
         .keyboard

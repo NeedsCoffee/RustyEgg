@@ -1,5 +1,10 @@
 import { createGame, readGameBytes } from "./engine.mjs";
 
+// Keep one audio block per Rust service interval, even while output is suspended.
+const pollMilliseconds = 10;
+const sampleRate = 48000;
+const framesPerPoll = sampleRate * pollMilliseconds / 1000;
+
 const canvas = document.querySelector("canvas");
 const screen = canvas.getContext("2d", { alpha: false });
 const play = document.querySelector("#play");
@@ -51,8 +56,8 @@ function scheduleAudio(game) {
     if (!audio || audio.state !== "running" || !gain) {
         return;
     }
-    const buffer = audio.createBuffer(1, 480, 48000);
-    buffer.copyToChannel(new Float32Array(game.memory.buffer, ptr, 480), 0);
+    const buffer = audio.createBuffer(1, framesPerPoll, sampleRate);
+    buffer.copyToChannel(new Float32Array(game.memory.buffer, ptr, framesPerPoll), 0);
     const source = audio.createBufferSource();
     source.buffer = buffer;
     source.connect(gain);
@@ -96,7 +101,7 @@ function run(game) {
         while (elapsed <= now - origin) {
             game.poll(elapsed);
             scheduleAudio(game);
-            elapsed += 10;
+            elapsed += pollMilliseconds;
         }
         timer = setTimeout(tick, origin + elapsed - performance.now());
     }
@@ -118,6 +123,7 @@ function connect({ game, keys }) {
         held.set(source, index);
         game.key(index, true);
     }
+    // A touch and a physical key may still share the same game binding.
     function release(source) {
         const index = held.get(source);
         held.delete(source);

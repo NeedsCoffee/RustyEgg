@@ -25,8 +25,9 @@ or jsbeeb. The minimal build and launch check use Python 3.
 
 ## Standalone builds
 
-Rust draws the opening and synthesises its sound. Cargo calculates the logo
-vertices and emits initialisers for populated BBC memory ranges. The executable
+Rust draws the opening and synthesises its sound. The [build script](../build.rs)
+calculates logo vertices and selects the platform backend. The native
+engine uses [typed assets](../src/game/assets.rs). The executable
 needs no separate files. Only tests read `assets/intro.bin` and `assets/intro.pcm`.
 
 The stable release profile uses size optimisation, link-time optimisation
@@ -209,8 +210,9 @@ cargo clippy --locked --release --all-targets -- -D warnings
 
 The second test command prints timing and audio statistics. The tests use
 the recorded data in `tests/fixtures/` and the opening captures in `assets/`.
-The default tests need no window or audio device. The Windows native
-backend also has a window test that requires an interactive desktop.
+The Windows tests exercise real windows for default startup placement
+and native input and resize. Use an interactive desktop for both. See
+[Testing](TESTING.md) for the ignored comparisons and browser replay.
 See [BBC fidelity](FIDELITY.md) for the comparisons and their limits.
 For manual testing, check the opening, Escape skip, Space, S and player
 selection. Resize the window, try movement and jumping, then check that

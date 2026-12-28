@@ -1,8 +1,11 @@
+//! Cargo build script for generated loader geometry, backend selection and Windows resources.
+
 use num_traits::ToPrimitive;
 use std::{env, fs, path::PathBuf};
 
 // Evaluate BASIC lines 120-270 once. Store vertices, not rasterised triangles.
 // MODE 5 maps eight horizontal and four vertical graphics units to one dot.
+/// Precompute projected ring vertices with the original rounding at 300 degrees.
 fn logo_vertices() -> Vec<u8> {
     let mut vertices = Vec::new();
     for (radius, step) in [(40, 24), (120, 15), (200, 15), (280, 15)] {
@@ -31,6 +34,7 @@ fn logo_vertices() -> Vec<u8> {
     vertices
 }
 
+/// Emit target-specific configuration and prepare assets for the selected backend.
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(linux_console)");
     if cfg!(feature = "console") && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {

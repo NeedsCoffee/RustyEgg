@@ -1,3 +1,5 @@
+//! Native dispatcher for one phase at a time. The parent scheduler owns all waits and service responses.
+
 //! Fixed cycle costs include the original call and branch overhead.
 //! Variable costs preserve frame pacing and audio offsets. Test-only writes
 //! mirror the interpreter's registers and stack for bytewise comparison.
@@ -66,12 +68,14 @@ macro_rules! at_site {
 }
 
 // At the bottom edge the BBC game offsets a wrapped probe by one extra pixel.
+/// Subtract a probe offset with the original extra pixel on underflow.
 fn probe_height(y: u8, offset: u8) -> u8 {
     y.checked_sub(offset)
         .unwrap_or_else(|| u8::MAX - (offset - y))
 }
 
 // The incoming carry affects the test snapshot, but cannot reach bit six.
+/// Advance the shared feedback register and account for its fixed cost.
 fn random_byte(g: &mut Game) -> u8 {
     #[cfg(test)]
     {
@@ -113,6 +117,7 @@ use round::spawn;
 use sound::movement_sound;
 
 use super::mode2::PixelPosition;
+/// Convert game coordinates while mirroring the reference screen pointer in tests.
 fn pixel_position(g: &mut Game, x: u8, y: u8) -> PixelPosition {
     let position = PixelPosition::from_game(x, y);
     g.cycles += 152;
@@ -131,6 +136,8 @@ fn pixel_position(g: &mut Game, x: u8, y: u8) -> PixelPosition {
     }
     position
 }
+
+/// Resolve image data and charge the original metadata lookup.
 fn select_sprite(g: &mut Game, sprite: super::assets::SpriteId) -> &'static Sprite {
     g.cycles += 91;
     let image = sprite.image();
@@ -149,6 +156,7 @@ fn select_sprite(g: &mut Game, sprite: super::assets::SpriteId) -> &'static Spri
 }
 // Host-visible stops include audio queue stalls, player input, timer waits
 // and the two bonus-countdown presentation boundaries.
+/// Execute one engine phase, rejecting host-owned or interpreter-only destinations.
 pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
     #[cfg(test)]
     trace_entry(g, phase);
@@ -252,11 +260,13 @@ pub(super) fn run(g: &mut Game, phase: Phase) -> Phase {
     }
 }
 
+/// Charge setup for envelopes already available to the mixer.
 const fn configure_envelopes(g: &mut Game) -> Phase {
     g.cycles += 36;
     SetPalette
 }
 
+/// Restore interpreter-visible entry effects for specialised phases.
 #[cfg(test)]
 fn trace_entry(g: &mut Game, phase: Phase) {
     match phase {
@@ -266,6 +276,7 @@ fn trace_entry(g: &mut Game, phase: Phase) {
     }
 }
 
+/// Mirror all three envelope submissions in the test image.
 #[cfg(test)]
 fn trace_envelopes(g: &mut Game) {
     // Audio uses preconfigured envelopes. Preserve the cost of all three writes.
@@ -282,11 +293,13 @@ fn trace_envelopes(g: &mut Game) {
     }
 }
 
+/// Consume the screen destination saved before demo placement.
 fn end_demo(g: &mut Game) -> Phase {
     let next = std::mem::take(&mut g.pending.demo).resume();
     g.transition(next, 6)
 }
 
+/// Charge subroutine entry and retain the return address only for comparison.
 fn call(g: &mut Game, _resume: Phase, run_phase: impl FnOnce(&mut Game) -> Phase) -> Phase {
     #[cfg(test)]
     g.trace_call(_resume);

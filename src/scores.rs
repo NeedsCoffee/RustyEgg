@@ -1,3 +1,5 @@
+//! Shared score file codec. Native and browser storage must preserve the same ranking and name limits.
+
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use rustyegg::game::Game;
 use rustyegg::game::HighScores;
@@ -7,6 +9,7 @@ use std::io;
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 use std::path::Path;
 
+/// Require ten consecutive ranks in descending or tied order with printable names.
 pub fn parse(text: &str) -> Option<HighScores> {
     let mut lines = text.lines();
     if lines.next()? != "[HighScores]" {
@@ -36,6 +39,7 @@ pub fn parse(text: &str) -> Option<HighScores> {
     lines.next().is_none().then_some(scores)
 }
 
+/// Stage a valid score file for boot, accepting a missing file.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     let Some(text) = crate::storage::read_optional(path)? else {
@@ -47,6 +51,7 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     Ok(())
 }
 
+/// Serialise fixed-width decimal scores with their player names.
 pub fn encode(scores: &HighScores) -> io::Result<String> {
     let mut text = String::from("[HighScores]\n");
     for (index, row) in scores.iter().enumerate() {
@@ -63,6 +68,7 @@ pub fn encode(scores: &HighScores) -> io::Result<String> {
     Ok(text)
 }
 
+/// Encode the full table before replacing its file.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn save(path: &Path, scores: &HighScores) -> io::Result<()> {
     crate::storage::save(path, encode(scores)?)

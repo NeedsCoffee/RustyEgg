@@ -1,3 +1,5 @@
+//! Linux DRM scanout. Keep the active mode and original routing for restoration when the session exits.
+
 use crate::display::{HEIGHT, WIDTH};
 use drm::Device as _;
 use drm::buffer::{Buffer, DrmFourcc};
@@ -9,6 +11,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
 
+/// Owns the file descriptor holding DRM master.
 struct Card(File);
 impl AsFd for Card {
     fn as_fd(&self) -> BorrowedFd<'_> {
@@ -18,12 +21,14 @@ impl AsFd for Card {
 impl drm::Device for Card {}
 impl Device for Card {}
 
+/// CPU-writable buffer paired with its scanout identifier.
 struct Frame {
     buffer: DumbBuffer,
     fb: framebuffer::Handle,
 }
 
 impl Frame {
+    /// Clear the entire allocation once so unused margins remain black.
     fn new(card: &Card, size: (u32, u32)) -> io::Result<Self> {
         let mut buffer = card.create_dumb_buffer(size, DrmFourcc::Xrgb8888, 32)?;
         card.map_dumb_buffer(&mut buffer)?.fill(0);
@@ -32,6 +37,7 @@ impl Frame {
     }
 }
 
+/// Two alternating buffers with at most one outstanding flip.
 pub struct Display {
     card: Card,
     original: crtc::Info,
@@ -44,6 +50,7 @@ pub struct Display {
 }
 
 impl Display {
+    /// Try cards in stable order and report each failure if none works.
     pub fn open() -> io::Result<Self> {
         let mut paths = Vec::new();
         for entry in std::fs::read_dir("/dev/dri")? {
@@ -66,6 +73,7 @@ impl Display {
         )))
     }
 
+    /// Reserve a connected active controller large enough for the unscaled image.
     fn open_card(path: &std::path::Path) -> io::Result<Self> {
         let card = Card(
             File::options()
@@ -120,6 +128,7 @@ impl Display {
         Err(io::Error::other("no active output of at least 640x512"))
     }
 
+    /// Replace scanout only after the terminal has entered graphics mode.
     pub fn activate(&mut self) -> io::Result<()> {
         self.card.set_crtc(
             self.original.handle(),
@@ -132,6 +141,7 @@ impl Display {
         Ok(())
     }
 
+    /// Defer dirty frames until the previous flip completes without blocking input.
     pub fn present(&mut self, pixels: &[u32], changed: bool) -> io::Result<()> {
         self.dirty |= changed;
         if !self.dirty {
@@ -166,6 +176,7 @@ impl Display {
 }
 
 impl Drop for Display {
+    /// Attempt to restore the original framebuffer before closing the card.
     fn drop(&mut self) {
         if self.active {
             let old = &self.original;
@@ -183,6 +194,7 @@ impl Drop for Display {
     }
 }
 
+/// Centre integer-scaled XRGB pixels using the device byte pitch, leaving padding untouched.
 fn scale(pixels: &[u32], dst: &mut [u8], width: usize, height: usize, pitch: usize) {
     let factor = (width / WIDTH).min(height / HEIGHT);
     let x = (width - WIDTH * factor) / 2;

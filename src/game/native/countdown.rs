@@ -1,3 +1,5 @@
+//! Three decimal digits drive both clocks. The actor schedule advances time and end-of-level awards consume bonus.
+
 use super::super::ranking::Award;
 #[cfg(not(test))]
 use super::Phase::{self, AwardBonus, ContinueBonus, NextLevel};
@@ -11,6 +13,7 @@ use super::trace_sites as sites;
 use super::{Game, timing};
 use crate::game::state::SpriteColour;
 
+/// Select timer or remaining bonus.
 #[derive(Clone, Copy)]
 enum Counter {
     Timer,
@@ -18,6 +21,7 @@ enum Counter {
 }
 
 impl Counter {
+    /// Borrow the selected working digits.
     fn digits(self, game: &mut Game) -> &mut [u8; 3] {
         match self {
             Self::Timer => &mut game.state.timer,
@@ -25,6 +29,7 @@ impl Counter {
         }
     }
 
+    /// Find the first HUD digit for this counter.
     const fn column(self) -> u8 {
         match self {
             Self::Timer => super::stages::TIMER_X,
@@ -33,6 +38,7 @@ impl Counter {
     }
 }
 
+/// One decimal replacement during a borrow chain.
 struct DigitChange {
     index: usize,
     old: u8,
@@ -40,6 +46,7 @@ struct DigitChange {
 }
 
 // Only trailing zeroes and the first nonzero digit change, right to left.
+/// Generate changes from units to the first nonzero digit.
 fn decrement(digits: [u8; 3]) -> impl Iterator<Item = DigitChange> {
     let first = digits.iter().rposition(|&digit| digit != 0).unwrap_or(0);
     (first..digits.len()).rev().map(move |index| {
@@ -52,6 +59,7 @@ fn decrement(digits: [u8; 3]) -> impl Iterator<Item = DigitChange> {
     })
 }
 
+/// Redraw affected digits and report whether all three are zero.
 fn countdown(g: &mut Game, counter: Counter) -> bool {
     #[cfg(test)]
     let (call, draw) = match counter {
@@ -93,6 +101,7 @@ fn countdown(g: &mut Game, counter: Counter) -> bool {
     digits == [0; 3]
 }
 
+/// Consume freeze first, then tick time and reduce bonus every fifth count.
 pub(super) fn advance_clock(g: &mut Game) {
     g.state.colour = SpriteColour::MAGENTA;
     snapshot!(g, a = g.state.freeze);
@@ -136,6 +145,8 @@ pub(super) fn advance_clock(g: &mut Game) {
         decrement_bonus(g);
     }
 }
+
+/// Latch exhaustion when the last bonus unit is removed.
 fn decrement_bonus(g: &mut Game) {
     if countdown(g, Counter::Bonus) {
         g.state.finish_bonus();
@@ -148,6 +159,7 @@ fn decrement_bonus(g: &mut Game) {
     g.cycles += 6;
 }
 
+/// Choose another award or leave for the next level.
 pub(super) fn check_bonus(g: &mut Game, phase: Phase) -> Phase {
     snapshot!(g, a = g.nz(g.state.bonus_done));
     let finished = g.state.bonus_finished();
@@ -155,6 +167,7 @@ pub(super) fn check_bonus(g: &mut Game, phase: Phase) -> Phase {
     if finished { NextLevel } else { AwardBonus }
 }
 
+/// Credit ten points, debit bonus, apply lives and sound every fifth unit.
 pub(super) fn award_bonus(g: &mut Game) -> Phase {
     snapshot!(g, a = 1, x = 6);
     traced!(sites::AWARD_BONUS_TO_ADD_SCORE, add_score(g, Award::Bonus));

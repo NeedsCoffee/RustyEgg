@@ -1,3 +1,5 @@
+//! Session bridges host time and the deterministic game. Platform loops own devices and persistence.
+
 #![cfg_attr(
     any(
         target_arch = "wasm32",
@@ -32,6 +34,7 @@ use rustyegg::game::Game;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
+/// One running game, its loader, presentation cache and pending audio commands.
 struct Session {
     game: Game,
     display: display::Display,
@@ -39,12 +42,15 @@ struct Session {
     intro: intro::Intro,
     loader: bool,
     name: String,
+    /// Next step deadline in milliseconds from host startup.
     next: u64,
+    /// Sound timeline, excluding the waits leading to the first input tick.
     simulation_ms: u64,
     commands: Vec<audio::Command>,
 }
 
 impl Session {
+    /// Start on the loading screen with both millisecond clocks at zero.
     fn new(game: Game) -> Self {
         Self {
             game,
@@ -58,6 +64,8 @@ impl Session {
             commands: vec![],
         }
     }
+
+    /// Consume completed changes once, delivering keys before rankings.
     fn deliver_saves<C>(
         &mut self,
         context: &mut C,
@@ -72,6 +80,7 @@ impl Session {
         }
     }
 
+    /// Run one due step, converting relative sound offsets to the simulation timeline.
     fn step_due(&mut self) {
         let ticks = self.game.ticks();
         if ticks == 1 && self.simulation_ms == 0 {
@@ -92,10 +101,11 @@ impl Session {
         self.next += delay;
     }
 
-    fn edit_name(&mut self, k: Key, code: u8) {
+    /// Apply one press edge to the fixed-width ASCII editor or submit it.
+    fn edit_name(&mut self, key: Key, code: u8) {
         use Key::{Backspace, Enter};
         let c = self.game.key_character(code);
-        match k {
+        match key {
             Enter => {
                 self.game.submit_name(std::mem::take(&mut self.name));
             }
@@ -109,27 +119,31 @@ impl Session {
         }
     }
 
+    /// Advance fields from elapsed time. A skip still requires a later Space poll.
+    fn poll_loader(&mut self, now: u64, skip: bool, down: impl Fn(Key) -> bool) -> bool {
+        let field = if skip {
+            self.commands.push(audio::Command::SkipIntro);
+            usize::from(intro::LAST_FIELD)
+        } else {
+            usize::try_from(now).unwrap() / (1000 / intro::FIELD_HZ as usize)
+        };
+        let progress = self.intro.advance(field, &mut self.pixels);
+        if !skip && progress.complete && down(Key::Space) {
+            self.loader = false;
+        }
+        self.next = now;
+        progress.changed
+    }
+
+    /// Sample input once, run all overdue steps and report whether presentation changed.
     fn poll(
         &mut self,
         now: u64,
         down: impl Fn(Key) -> bool,
         pressed: impl Fn(Key) -> bool,
     ) -> bool {
-        use Key::{Escape, Space};
         if self.loader {
-            let skip = pressed(Escape);
-            let field = if skip {
-                self.commands.push(audio::Command::SkipIntro);
-                usize::from(intro::LAST_FIELD)
-            } else {
-                usize::try_from(now).unwrap() / (1000 / intro::FIELD_HZ as usize)
-            };
-            let progress = self.intro.advance(field, &mut self.pixels);
-            if !skip && progress.complete && down(Space) {
-                self.loader = false;
-            }
-            self.next = now;
-            return progress.changed;
+            return self.poll_loader(now, pressed(Key::Escape), down);
         }
 
         let editing = self.game.entering_name();
@@ -153,6 +167,7 @@ impl Session {
     }
 }
 
+/// Sleep to the next 100 Hz poll and discard missed host deadlines.
 #[cfg(not(target_arch = "wasm32"))]
 fn wait_for_poll(next_poll: &mut Instant) {
     const PERIOD: Duration = Duration::from_millis(10);
@@ -168,6 +183,7 @@ fn wait_for_poll(next_poll: &mut Instant) {
     }
 }
 
+/// Start the Windows backend using the Rust runtime.
 #[cfg(all(native_windows, any(test, panic = "unwind")))]
 fn main() -> std::process::ExitCode {
     native::run()
@@ -175,12 +191,14 @@ fn main() -> std::process::ExitCode {
 
 // The compact GUI build uses the system CRT entry point. It has no
 // command-line arguments, console streams or Rust-managed worker threads.
+/// Translate the compact Windows exit status for the system CRT.
 #[cfg(all(native_windows, not(test), panic = "abort"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn main(_: i32, _: *mut *mut u8) -> i32 {
     i32::from(native::run() != std::process::ExitCode::SUCCESS)
 }
 
+/// Report portable startup or runtime errors to stderr.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 fn main() -> std::process::ExitCode {
     // Format errors only on failure, without linking every error type's
@@ -194,6 +212,7 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+/// Acquire the selected display before starting the shared session.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 fn run() -> Result<(), String> {
     #[cfg(linux_console)]
@@ -203,6 +222,7 @@ fn run() -> Result<(), String> {
     run_session(&mut window)
 }
 
+/// Open a resizable aspect-preserving desktop window.
 #[cfg(not(any(native_windows, linux_console, target_arch = "wasm32")))]
 fn open_window() -> Result<Window, String> {
     #[cfg(windows)]
@@ -224,6 +244,7 @@ fn open_window() -> Result<Window, String> {
 #[cfg(linux_console)]
 use console::Console as Window;
 
+/// Connect the session to local saves, audio and the host poll clock.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 fn run_session(window: &mut Window) -> Result<(), String> {
     let mut game = Game::desktop();
@@ -290,6 +311,7 @@ fn run_session(window: &mut Window) -> Result<(), String> {
     Ok(())
 }
 
+/// Choose partial or full presentation while keeping window events flowing.
 #[cfg(not(any(native_windows, linux_console, target_arch = "wasm32")))]
 fn present_window(
     window: &mut Window,

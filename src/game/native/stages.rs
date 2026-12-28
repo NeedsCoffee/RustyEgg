@@ -1,3 +1,5 @@
+//! Compose a playable layout and HUD from static spans and the active player’s surviving objects.
+
 pub(super) const TIMER_X: u8 = 145;
 pub(super) const BONUS_X: u8 = 102;
 use super::super::assets::SpriteId;
@@ -16,6 +18,7 @@ use super::trace_sites as sites;
 use super::{Pickup, Tile};
 use crate::game::state::SpriteColour;
 
+/// Build terrain, items, actor starts and scoreboard for the selected layout.
 pub(super) fn draw_level(g: &mut Game) {
     at_site!(
         g,
@@ -62,12 +65,14 @@ pub(super) fn draw_level(g: &mut Game) {
     seed_actors(g, layout);
 }
 
+/// Orientation of a terrain span.
 #[derive(Clone, Copy)]
 enum Terrain {
     Platform,
     Ladder,
 }
 
+/// Stamp inclusive spans while retaining ladder intersections.
 fn draw_terrain(g: &mut Game, terrain: Terrain, spans: &[[u8; 3]]) {
     g.state.colour = match terrain {
         Terrain::Platform => SpriteColour::GREEN,
@@ -143,6 +148,7 @@ fn draw_terrain(g: &mut Game, terrain: Terrain, spans: &[[u8; 3]]) {
     }
 }
 
+/// Omit previously collected items and count remaining eggs.
 fn place_items(g: &mut Game, kind: Pickup, items: &[[u8; 2]]) {
     let grain = kind == Pickup::Grain;
     #[cfg(test)]
@@ -186,6 +192,7 @@ fn place_items(g: &mut Game, kind: Pickup, items: &[[u8; 2]]) {
     }
 }
 
+/// Load hen starting cells from layout data.
 fn seed_actors(g: &mut Game, layout: &super::super::assets::Layout) {
     #[cfg(test)]
     {
@@ -227,6 +234,8 @@ fn seed_actors(g: &mut Game, layout: &super::super::assets::Layout) {
         g.nz(0);
     }
 }
+
+/// Draw one board image using the active ink.
 fn stamp(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     #[cfg(test)]
     let call = g.trace_site;
@@ -237,18 +246,22 @@ fn stamp(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     traced!(call + 8, xor_sprite(g, position, image, g.state.colour));
 }
 
+/// Draw one decimal position on the HUD.
 fn hud_digit(g: &mut Game, x: u8, digit: u8) {
     #[cfg(test)]
     let call = g.trace_site;
     snapshot!(g, x = x, y = 231, a = digit);
     traced!(call, draw_digit(g, x, 231, digit));
 }
+
+/// Set initial hundreds from difficulty and return the branch cost.
 fn initialise_timer(g: &mut Game) -> u64 {
     let difficulty = g.state.difficulty / 2;
     g.state.timer = [9 - difficulty.min(8), 0, 0];
     if difficulty < 8 { 1 } else { 2 }
 }
 
+/// Compose status labels, counters and player panels.
 fn draw_hud(g: &mut Game, timer_cost: u64) {
     let player = g.state.player;
     g.state.colour = SpriteColour::MAGENTA;
@@ -310,6 +323,8 @@ fn draw_hud(g: &mut Game, timer_cost: u64) {
     draw_level_number(g);
     draw_bonus_and_timer(g, timer_cost);
 }
+
+/// Draw the wrapped level number with conditional hundreds.
 fn draw_level_number(g: &mut Game) {
     let level = g.state.level_number();
     let hundreds = level / 100;
@@ -339,6 +354,8 @@ fn draw_level_number(g: &mut Game) {
         hud_digit(g, 69, level % 10)
     );
 }
+
+/// Paint both three-digit counters with the timer setup cost.
 fn draw_bonus_and_timer(g: &mut Game, timer_cost: u64) {
     at_site!(
         g,
@@ -376,6 +393,7 @@ fn draw_bonus_and_timer(g: &mut Game, timer_cost: u64) {
     g.cycles += 189 + timer_cost;
 }
 
+/// Render the selected player’s remaining lives and score.
 fn player_panel(g: &mut Game, player: u8) {
     let start = super::super::state::GameState::panel_origin(player);
     #[cfg(test)]
@@ -425,6 +443,7 @@ fn player_panel(g: &mut Game, player: u8) {
     g.nz(0);
 }
 
+/// Prepare turn records at level zero.
 pub(super) fn initialise_players(g: &mut Game) {
     g.state.reset_players();
     #[cfg(test)]
@@ -450,6 +469,8 @@ pub(super) fn initialise_players(g: &mut Game) {
     );
     g.cycles += 674;
 }
+
+/// Prepare attract-mode player state.
 pub(super) fn title_screen(g: &mut Game) {
     g.state.player_count = super::super::state::GameState::PLAYER_SLOTS;
     g.state.active_players = super::super::state::GameState::PLAYER_SLOTS;
@@ -460,6 +481,8 @@ pub(super) fn title_screen(g: &mut Game) {
     traced!(sites::TITLE_SCREEN_TO_RESET_STATE, reset_state(g));
     g.cycles += 26;
 }
+
+/// Position title glyphs with the gap between words.
 pub(super) fn draw_title(g: &mut Game) {
     g.state.colour = SpriteColour::YELLOW;
     for (i, letter) in (0_u8..).zip(SpriteId::TITLE) {
@@ -476,6 +499,8 @@ pub(super) fn draw_title(g: &mut Game) {
     }
     g.cycles += 131;
 }
+
+/// Display start and redefinition prompts.
 pub(super) fn instructions(g: &mut Game) {
     at_site!(
         g,
@@ -484,6 +509,8 @@ pub(super) fn instructions(g: &mut Game) {
     );
     g.cycles += 16;
 }
+
+/// Toggle a single title image at the supplied position.
 fn title_sprite(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     #[cfg(test)]
     g.push(sprite.code());
@@ -506,6 +533,8 @@ fn title_sprite(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     );
     g.cycles += 31;
 }
+
+/// Consume a pending extra life and update its display.
 pub(super) fn award_life(g: &mut Game) {
     snapshot!(g, a = g.nz(g.state.extra_life));
     if !g.state.take_extra_life() {
@@ -520,6 +549,8 @@ pub(super) fn award_life(g: &mut Game) {
     g.nz(g.state.lives(g.state.player));
     g.cycles += 32;
 }
+
+/// Draw a life icon only within the panel capacity.
 pub(super) fn draw_life(g: &mut Game) {
     g.state.colour = SpriteColour::ALT_YELLOW;
     snapshot!(

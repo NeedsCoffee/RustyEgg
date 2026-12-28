@@ -1,13 +1,20 @@
+//! Host-facing scheduler. Native phases accumulate BBC cycles until a presentation or service boundary.
+
 pub use input::Control;
 pub use ranking::{Ranking, Score};
 const KEY_CHARACTERS: &[u8; 128] = include_bytes!("../assets/keys.bin");
+/// Width of the saved name in BBC character bytes.
 pub const NAME_BYTES: usize = 8;
 
+/// Best first, with fixed-width names and decimal scores.
 pub type HighScores = [Ranking; 10];
 
-const FRAME_CYCLES: u64 = 60_000;
+// The BBC clock runs at 2 MHz. Menu polls normally yield after 30 ms.
+const DEFAULT_STEP_MS: u16 = 30;
+const FRAME_CYCLES: u64 = DEFAULT_STEP_MS as u64 * CYCLES_PER_MS;
 const MAX_STEP_CYCLES: u64 = 3_000_000;
 
+/// Entry conditions retained even when the phase changes within a step.
 #[derive(Clone, Copy)]
 struct FrameContext {
     start: u64,
@@ -17,18 +24,20 @@ struct FrameContext {
 
 const CYCLES_PER_MS: u64 = 2_000;
 
-// The host clock wraps at 16 bits after each duration calculation.
+/// Keep the low sixteen bits of a host duration.
 const fn wrapping_millis(value: u64) -> u16 {
     let [low, high, ..] = value.to_le_bytes();
     u16::from_le_bytes([low, high])
 }
 
+/// Result of either a specific key query or a first-key scan.
 #[derive(Clone, Default, PartialEq)]
 struct KeyboardResponse {
     pressed: bool,
     selected: Option<u8>,
 }
 
+/// Logical queue occupancy used for timing independently of the audio device.
 #[derive(Clone, Default, PartialEq)]
 struct SoundPacing {
     movement_audio: bool,
@@ -37,6 +46,7 @@ struct SoundPacing {
     tone_queue: [Option<u16>; 6],
 }
 
+/// Edge latches and per-player ranking exclusions.
 #[derive(Clone, Default, PartialEq)]
 struct Shortcuts {
     level_skip_held: bool,
@@ -44,12 +54,14 @@ struct Shortcuts {
     used_shortcut: [bool; GameState::PLAYER_SLOTS as usize],
 }
 
+/// One-shot notifications for completed records.
 #[derive(Clone, Default, PartialEq)]
 struct PendingSaves {
     keys: bool,
     scores: bool,
 }
 
+/// Resumable game including its packed screen, phase and outstanding host requests.
 #[derive(Clone)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct Game {
@@ -58,6 +70,7 @@ pub struct Game {
     pacing: SoundPacing,
     cycles: u64,
     presentation: u64,
+    /// Milliseconds to wait after the last host yield.
     pub step_ms: u16,
     first_update: bool,
     irq_delay_ms: u16,
@@ -97,9 +110,12 @@ pub struct Game {
     #[cfg(test)]
     binding_index: u8,
     menu_ticks: u16,
+    /// Held BBC codes in scan priority order.
     pub keys: Vec<u8>,
+    /// Accepted notes waiting for the host to drain.
     pub sounds: Vec<SoundEvent>,
     vdu: mode2::Decoder,
+    /// Submitted name until the pending editor request consumes it.
     pub name: Option<String>,
     initial_scores: Option<HighScores>,
     pending_saves: PendingSaves,
@@ -113,6 +129,7 @@ pub struct Game {
     #[cfg(test)]
     late: Option<(usize, usize)>,
     prompt_wait: u8,
+    /// Arrivals at Input, excluding intermediate waits.
     pub ticks: usize,
 }
 mod actors;
@@ -143,20 +160,29 @@ use phase::Phase::{
 use phase::Phase::{self, *};
 use state::GameState;
 
+/// Note with a millisecond offset relative to its generating step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SoundEvent {
+    /// Delay from step start in simulation milliseconds.
     pub offset_ms: u16,
+    /// Parameters accepted by the logical queue.
     pub note: Note,
 }
 
+/// BBC SOUND parameters packed as the low bytes of four words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Note {
+    /// Low two bits select the BBC voice and bit four flushes its queue.
     pub channel: u8,
+    /// One-based movement, death or pickup envelope number.
     pub envelope: u8,
+    /// Divisor-table index for tones or control value for noise.
     pub pitch: u8,
+    /// Length in twentieths of a second.
     pub duration: u8,
 }
 impl Note {
+    /// Interval between MOS sound services in milliseconds.
     pub const SERVICE_MS: u16 = 10;
     // BBC SOUND combines the channel number and queue policy in one byte.
     const CHANNEL_MASK: u8 = 0b11;
@@ -165,6 +191,7 @@ impl Note {
     const IMMEDIATE_TONE: u8 = Self::QUEUED_TONE | Self::FLUSH_QUEUE;
     const IMMEDIATE_NOISE: u8 = Self::FLUSH_QUEUE;
 
+    /// Append a tone behind earlier notes.
     const fn queued_tone(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
             channel: Self::QUEUED_TONE,
@@ -173,6 +200,8 @@ impl Note {
             duration,
         }
     }
+
+    /// Replace pending tones on channel three.
     const fn immediate_tone(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
             channel: Self::IMMEDIATE_TONE,
@@ -181,6 +210,8 @@ impl Note {
             duration,
         }
     }
+
+    /// Replace pending noise on channel zero.
     const fn immediate_noise(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
             channel: Self::IMMEDIATE_NOISE,
@@ -190,20 +221,26 @@ impl Note {
         }
     }
 
+    /// Count 10 ms services, accounting for immediate launch of flushing notes.
+    /// Flushing notes require a nonzero duration to avoid subtraction underflow.
     #[must_use]
     pub fn services(self) -> u16 {
         5 * u16::from(self.duration) - u16::from(self.flushes_queue())
     }
 
+    /// Translate the low two channel bits to reverse mixer order.
     #[must_use]
     pub fn voice(self) -> usize {
         3 - usize::from(self.channel & Self::CHANNEL_MASK)
     }
+
+    /// Whether bit four requests replacement of pending notes.
     #[must_use]
     pub const fn flushes_queue(self) -> bool {
         self.channel & Self::FLUSH_QUEUE != 0
     }
 
+    /// Encode the eight-byte BBC parameter block.
     #[must_use]
     pub const fn command(self) -> [u8; 8] {
         [
@@ -217,6 +254,8 @@ impl Note {
             0,
         ]
     }
+
+    /// Decode a complete canonical block and reject nonzero high bytes.
     #[cfg(test)]
     fn from_command(bytes: &[u8]) -> Self {
         let note = Self {
@@ -229,6 +268,8 @@ impl Note {
         note
     }
 }
+
+/// Service requested by a suspended phase.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 enum Request {
     #[default]
@@ -251,6 +292,7 @@ rustyegg_oracle::interpreter!();
 
 // Expand the address increments and block lengths once at startup
 // so that each branch and MOS return needs a single indexed lookup.
+/// Look up a known interpreter block in the compact test program.
 #[cfg(test)]
 fn program_offset(block: u16) -> usize {
     static OFFSETS: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(|| {
@@ -274,12 +316,14 @@ fn program_offset(block: u16) -> usize {
 mod original {
     use super::Game;
     include!("../tests/oracle/logic.rs");
+    /// Advance the test interpreter from a BBC continuation address.
     pub(super) fn run(game: &mut Game, block: u16) -> u16 {
         advance(game, block)
     }
 }
 
 impl Game {
+    /// Enable desktop keyboard behaviour on a fresh boot.
     #[must_use]
     pub fn desktop() -> Self {
         Self {
@@ -287,29 +331,38 @@ impl Game {
             ..Self::boot()
         }
     }
+
+    /// Replace the current life count without changing turn order.
     pub fn set_player_lives(&mut self, lives: u8) {
         *self.state.active_lives_mut() = lives;
     }
 
+    /// Replace the working score after checking its decimal representation.
+    ///
     /// # Panics
     /// Panics if any digit is greater than nine.
     pub fn set_player_score(&mut self, score: Score) {
         self.state.score = Score::from_digits(score.digits).expect("invalid decimal score");
     }
 
+    /// Mark a death for resolution at the frame boundary.
     pub fn kill_player(&mut self) {
         self.state.record_death();
     }
 
+    /// Borrow the live ten-row table.
     #[must_use]
     pub fn rankings(&self) -> &HighScores {
         &self.state.rankings
     }
 
+    /// Borrow the packed Mode 2 image until the next mutation.
     #[must_use]
     pub fn screen(&self) -> &[u8; mode2::SCREEN_BYTES] {
         &self.state.screen
     }
+
+    /// Translate a matrix code, returning zero outside the keyboard table.
     #[must_use]
     pub fn key_character(&self, code: u8) -> u8 {
         #[cfg(test)]
@@ -318,6 +371,8 @@ impl Game {
         let table = KEY_CHARACTERS;
         table.get(usize::from(code)).copied().unwrap_or_default()
     }
+
+    /// Look up a control by polling index, returning None outside the five slots.
     #[must_use]
     pub fn checked_binding(&self, index: usize) -> Option<u8> {
         input::Control::POLL
@@ -325,12 +380,16 @@ impl Game {
             .map(|&slot| self.state.bindings.key(slot))
     }
 
+    /// Read the matrix code at a known polling index.
+    ///
     /// # Panics
     /// Panics for indices outside the five control slots.
     #[must_use]
     pub fn binding(&self, index: usize) -> u8 {
         self.state.bindings.key(input::Control::POLL[index])
     }
+
+    /// Initialise the boot phase and original motion and actor defaults.
     #[must_use]
     pub fn boot() -> Self {
         let mut state = bytemuck::allocation::zeroed_box::<GameState>();
@@ -361,7 +420,7 @@ impl Game {
             pacing: SoundPacing::default(),
             cycles: 0,
             presentation: 0,
-            step_ms: 30,
+            step_ms: DEFAULT_STEP_MS,
             first_update: true,
             irq_delay_ms: 0,
             bonus_remainder: 0,
@@ -419,22 +478,34 @@ impl Game {
             ticks: 0,
         }
     }
+
+    /// Stage polling-order key codes until boot finishes writing defaults.
     pub const fn restore_keys_on_boot(&mut self, keys: [u8; 5]) {
         self.initial_keys = Some(keys);
     }
+
+    /// Consume the completed binding notification once.
     pub fn take_completed_keys(&mut self) -> Option<[u8; 5]> {
         std::mem::take(&mut self.pending_saves.keys).then(|| self.state.bindings.keys())
     }
+
+    /// Stage rankings until boot finishes writing defaults.
     pub const fn restore_scores_on_boot(&mut self, scores: HighScores) {
         self.initial_scores = Some(scores);
     }
+
+    /// Consume the ranking notification and borrow the updated table.
     pub fn take_completed_scores(&mut self) -> Option<&HighScores> {
         std::mem::take(&mut self.pending_saves.scores).then_some(&self.state.rankings)
     }
+
+    /// Whether the active host request accepts a score name.
     #[must_use]
     pub fn entering_name(&self) -> bool {
         matches!(self.operation(), Request::Name)
     }
+
+    /// Redraw the padded editor field without moving the saved cursor.
     pub fn echo_name(&mut self, text: &str) {
         let cursor = self.vdu.cursor;
         for byte in text.bytes().chain(std::iter::repeat(b' ')).take(NAME_BYTES) {
@@ -442,12 +513,15 @@ impl Game {
         }
         self.vdu.cursor = cursor;
     }
+
+    /// Charge branch cycles and return the destination.
     #[cfg(not(test))]
     const fn transition(&mut self, next: Phase, cycles: u64) -> Phase {
         self.cycles += cycles;
         next
     }
 
+    /// Inspect the pending service without consuming its continuation.
     fn operation(&self) -> Request {
         #[cfg(test)]
         {
@@ -461,6 +535,7 @@ impl Game {
         }
     }
 
+    /// Consume the saved resume phase after a service succeeds.
     #[cfg(not(test))]
     const fn after_request(&mut self) -> Phase {
         let (_, next) = self
@@ -471,15 +546,18 @@ impl Game {
         next
     }
 
+    /// Discard the menu return point when leaving the demo.
     #[cfg(not(test))]
     const fn exit_attract_mode(&mut self) {
         self.pending.menu = None;
     }
 
+    /// Feed one byte directly to the display decoder.
     fn write(&mut self, byte: u8) {
         self.vdu.write(&mut self.state.screen, byte);
     }
 
+    /// Submit a game display byte with optional test call tracing.
     fn emit(&mut self, byte: u8) {
         #[cfg(test)]
         {
@@ -491,6 +569,7 @@ impl Game {
         self.output_byte(byte);
     }
 
+    /// Charge presentation time only at command boundaries before decoding.
     fn output_byte(&mut self, byte: u8) {
         if self.vdu.at_command_start() && self.ticks > 0 {
             self.presentation += match byte {
@@ -501,6 +580,8 @@ impl Game {
         }
         self.write(byte);
     }
+
+    /// Dispatch a single phase through the selected engine.
     fn run_phase(&mut self, phase: Phase) -> Phase {
         #[cfg(test)]
         if self.comparing_reference {
@@ -509,31 +590,45 @@ impl Game {
         native::run(self, phase)
     }
 
+    /// Begin a fresh held-key snapshot.
     pub fn clear_keys(&mut self) {
         self.keys.clear();
     }
+
+    /// Append a matrix code in host scan order.
     pub fn press_key(&mut self, code: u8) {
         self.keys.push(code);
     }
+
+    /// Queue editor text for the suspended name request.
     pub fn submit_name(&mut self, name: String) {
         self.name = Some(name);
     }
+
+    /// Whether the editor still needs a submission.
     #[must_use]
     pub fn awaiting_name(&self) -> bool {
         self.entering_name() && self.name.is_none()
     }
+
+    /// Consume pending notes in issue order.
     pub fn drain_sounds(&mut self) -> impl Iterator<Item = SoundEvent> + '_ {
         self.sounds.drain(..)
     }
+
+    /// Count arrivals at the gameplay input boundary.
     #[must_use]
     pub const fn ticks(&self) -> usize {
         self.ticks
     }
+
+    /// Delay in milliseconds before the next scheduled step.
     #[must_use]
     pub const fn step_ms(&self) -> u16 {
         self.step_ms
     }
 
+    /// Run to the next host yield. Unit tests also compare the interpreter.
     pub fn step(&mut self) {
         #[cfg(not(test))]
         self.advance_frame();
@@ -541,10 +636,12 @@ impl Game {
         self.compare_step();
     }
 
+    /// Query a non-remappable physical control.
     fn key_down(&self, key: FixedKey) -> bool {
         self.code_down(key as u8)
     }
 
+    /// Resolve the pending keyboard service, retaining first-key scan order.
     fn scan_keyboard(&mut self) {
         match self.operation() {
             request @ (Request::Key(code) | Request::Modifier(code)) => {
@@ -581,15 +678,18 @@ impl Game {
         }
     }
 
+    /// Check membership in the current input snapshot.
     fn code_down(&self, code: u8) -> bool {
         self.keys.contains(&code)
     }
 
+    /// Discard interrupt carry-over when spawning.
     const fn reset_spawn_clock(&mut self) {
         self.first_update = true;
         self.irq_delay_ms = 0;
     }
 
+    /// Compute the next wait in milliseconds from elapsed BBC cycles.
     fn read_clock(&mut self, elapsed: u64) -> u16 {
         // OSWORD 3 polls the 100 Hz clock. Busy updates can miss the third interrupt.
         // Work continues between the clock interrupts. A late reset
@@ -606,6 +706,7 @@ impl Game {
         duration - previous
     }
 
+    /// Combine explicit waits with measured drawing and interrupt overhead.
     fn delay_for(&mut self, units: u8, elapsed: u64) {
         let after_bonus = self.pacing.bonus_audio && units == 3;
         let duration = if after_bonus {
@@ -629,6 +730,7 @@ impl Game {
         self.pacing.bonus_audio = false;
     }
 
+    /// Carry fractional milliseconds across bonus awards to avoid accumulated drift.
     const fn advance_bonus(&mut self, elapsed: u64) {
         const BONUS_DENOMINATOR: u64 = 20_000_000;
         let irq = if self.pacing.movement_audio {
@@ -641,6 +743,7 @@ impl Game {
         self.bonus_remainder %= BONUS_DENOMINATOR;
     }
 
+    /// Apply staged records once after the game writes its defaults.
     fn restore_after_defaults(&mut self) {
         if let Some(keys) = self.initial_keys.take() {
             self.state.bindings = keys.into();
@@ -650,6 +753,7 @@ impl Game {
         }
     }
 
+    /// Latch shortcut edges even outside play and exclude assisted players from ranking.
     fn sample_shortcuts(&mut self, playing: bool) {
         // Left Shift + F8/F9. Consume presses outside play too.
         let shift = self.key_down(FixedKey::Shift);
@@ -677,6 +781,7 @@ impl Game {
         self.shortcuts.add_life_held = add_life;
     }
 
+    /// Consume elapsed milliseconds from the head of the logical tone queue.
     fn age_tones(&mut self, mut elapsed: u16) {
         let queue = &mut self.pacing.tone_queue;
         while let Some(duration) = queue[0] {
@@ -690,6 +795,7 @@ impl Game {
         }
     }
 
+    /// Schedule a note or return the delay until a full queue can retry.
     fn admit_sound(
         &mut self,
         frame: FrameContext,
@@ -732,10 +838,11 @@ impl Game {
         })
     }
 
+    /// Decide whether the completed phase must yield to the host.
     fn finish_phase(
         &mut self,
         frame: FrameContext,
-        p: Phase,
+        current_phase: Phase,
         wait_ms: u16,
     ) -> std::ops::ControlFlow<()> {
         let FrameContext {
@@ -751,7 +858,9 @@ impl Game {
         }
         // Yield after each bonus sound so individual score
         // changes and flush commands remain visible during the countdown.
-        if bonus && ((p == SystemRequest && self.phase == ContinueBonus) || self.phase == NextLevel)
+        if bonus
+            && ((current_phase == SystemRequest && self.phase == ContinueBonus)
+                || self.phase == NextLevel)
         {
             self.advance_bonus(self.cycles - start);
             return std::ops::ControlFlow::Break(());
@@ -772,18 +881,22 @@ impl Game {
             return std::ops::ControlFlow::Break(());
         }
         let used = self.cycles - start;
-        if !playing && used >= FRAME_CYCLES && matches!(p, MenuDelay | KeyboardRequest) {
+        if !playing && used >= FRAME_CYCLES && matches!(current_phase, MenuDelay | KeyboardRequest)
+        {
             self.step_ms = wrapping_millis(((used + self.presentation) / CYCLES_PER_MS).max(30));
             return std::ops::ControlFlow::Break(());
         }
         if used > MAX_STEP_CYCLES
-            || (used > FRAME_CYCLES && p == KeyboardRequest && self.key_down(FixedKey::Pause))
+            || (used > FRAME_CYCLES
+                && current_phase == KeyboardRequest
+                && self.key_down(FixedKey::Pause))
         {
             return std::ops::ControlFlow::Break(());
         }
         std::ops::ControlFlow::Continue(())
     }
 
+    /// Return the resume phase or leave the request pending for input or queue space.
     fn handle_system_request(&mut self, frame: FrameContext, wait_ms: u16) -> Option<Phase> {
         match self.operation() {
             #[cfg(test)]
@@ -823,6 +936,7 @@ impl Game {
         Some(self.after_request())
     }
 
+    /// Consume an explicit delay and retain the next phase for the following step.
     fn handle_delay(&mut self, start: u64) {
         // Active sound envelopes extend the wait.
         let Request::DelayFor(units) = self.operation() else {
@@ -838,6 +952,8 @@ impl Game {
         }
         self.phase = self.after_request();
     }
+
+    /// Run phases until the host must present, wait or collect more input.
     fn advance_frame(&mut self) {
         #[cfg(test)]
         let native_delay = !self.comparing_reference;
@@ -845,7 +961,7 @@ impl Game {
         let native_delay = true;
         // MOS serialises non-flushing notes. Keep simulation independent of audio output.
         let elapsed = self.step_ms;
-        self.step_ms = 30;
+        self.step_ms = DEFAULT_STEP_MS;
         self.age_tones(elapsed);
         if self.prompt_wait > 0 {
             self.prompt_wait -= 1;
@@ -863,36 +979,36 @@ impl Game {
         let mut wait_ms = 0;
         self.presentation = 0;
         loop {
-            let p = self.phase;
-            if p == ChoosePlayers {
+            let current_phase = self.phase;
+            if current_phase == ChoosePlayers {
                 self.shortcuts.used_shortcut.fill(false);
             }
             // Restore saved keys after seeding the defaults. Jump is committed last.
-            if p == FirstEnvelope {
+            if current_phase == FirstEnvelope {
                 self.restore_after_defaults();
             }
             #[cfg(test)]
-            if self.comparing_reference && p == SaveJump {
+            if self.comparing_reference && current_phase == SaveJump {
                 self.pending_saves.keys = true;
             }
             // Publish only after the entire name has been copied.
-            if p == CommitScore {
+            if current_phase == CommitScore {
                 self.pending_saves.scores = true;
             }
 
             #[cfg(test)]
-            self.before_phase(p);
-            if p == ReadClock {
+            self.before_phase(current_phase);
+            if current_phase == ReadClock {
                 wait_ms = self.read_clock(self.cycles - start);
             }
-            if p == Spawn {
+            if current_phase == Spawn {
                 self.reset_spawn_clock();
             }
             #[cfg(test)]
             if self.comparing_reference {
                 self.request = self.interpreter_request();
             }
-            self.phase = match p {
+            self.phase = match current_phase {
                 MenuDelay if native_delay => {
                     let limit = if playing {
                         MAX_STEP_CYCLES + 1
@@ -933,11 +1049,11 @@ impl Game {
                 #[cfg(test)]
                 NextKey if self.comparing_reference && self.desktop_keyboard && self.y == 0 => {
                     self.state.work[2] = 0;
-                    self.run_phase(p)
+                    self.run_phase(current_phase)
                 }
-                _ => self.run_phase(p),
+                _ => self.run_phase(current_phase),
             };
-            if self.finish_phase(frame, p, wait_ms).is_break() {
+            if self.finish_phase(frame, current_phase, wait_ms).is_break() {
                 return;
             }
         }

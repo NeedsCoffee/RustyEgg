@@ -1,5 +1,8 @@
+//! Portable filesystem policy shared by controls and rankings. Native Windows uses its own wide-path backend.
+
 use std::{env, io, path::PathBuf};
 
+/// Resolve an absolute platform root with a home-directory fallback.
 fn data_root(os: &str, home: Option<PathBuf>, configured: Option<PathBuf>) -> Option<PathBuf> {
     let configured = configured.filter(|path| path.is_absolute());
     match os {
@@ -9,6 +12,7 @@ fn data_root(os: &str, home: Option<PathBuf>, configured: Option<PathBuf>) -> Op
     }
 }
 
+/// Locate the per-user RustyEgg directory or report a missing root.
 pub fn directory() -> io::Result<PathBuf> {
     let variable = if cfg!(windows) {
         "LOCALAPPDATA"
@@ -44,6 +48,7 @@ fn per_user_storage() {
     );
 }
 
+/// Distinguish absent data from unreadable or invalid UTF-8 files.
 pub fn read_optional(path: &std::path::Path) -> io::Result<Option<String>> {
     match std::fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -52,6 +57,7 @@ pub fn read_optional(path: &std::path::Path) -> io::Result<Option<String>> {
 }
 
 // Replace the old file only after the entire new file has been written.
+/// Write a process-specific sibling before renaming it over the old file.
 pub fn save(path: &std::path::Path, text: String) -> io::Result<()> {
     use std::fs;
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;

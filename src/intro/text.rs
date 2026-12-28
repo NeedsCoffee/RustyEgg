@@ -1,6 +1,9 @@
+//! Teletext boot and instruction fields. Character visibility can change partway through a scan.
+
 use crate::display::color;
 
 // MODE 7 uses a 6x10 character ROM, with diagonal smoothing and a 16-dot cell.
+/// Expand one ROM or mosaic scanline with teletext smoothing.
 fn glyph(code: u8, line: usize, mosaic: bool) -> u16 {
     let row = |y: usize| {
         if y >= 20 {
@@ -41,6 +44,7 @@ fn glyph(code: u8, line: usize, mosaic: bool) -> u16 {
     bits
 }
 
+/// Paint the selected glyph with foreground and background colours.
 fn cell(pixels: &mut [u32], x: usize, y: usize, code: u8, fg: u32, bg: u32, mosaic: bool) {
     let bits = glyph(code, y % 20, mosaic);
     for i in 0..16 {
@@ -70,6 +74,7 @@ const BOOT: [(usize, &[u8]); 8] = [
     (12, CHAIN_COMMAND),
 ];
 
+/// Find the first visible boot field at this character and scanline.
 const fn boot_field(row: usize, j: usize, y: usize) -> usize {
     let start = match row {
         1 | 3 => 0,
@@ -83,6 +88,7 @@ const fn boot_field(row: usize, j: usize, y: usize) -> usize {
     start + ((start ^ y) & 1)
 }
 
+/// Resolve the instruction reveal down to a partial character.
 const fn instruction_field(r: usize, j: usize, l: usize) -> usize {
     match r {
         24 => 1187,
@@ -95,6 +101,7 @@ const fn instruction_field(r: usize, j: usize, l: usize) -> usize {
     }
 }
 
+/// Paint the header artwork for one raster line.
 fn paint_header(p: &mut [u32], row: usize, l: usize) {
     for (col, chars) in [(5, [0xfe, 0xaf, 0xfd]), (33, [0xff, 0xaf, 0xa5])] {
         for (j, ch) in chars.into_iter().enumerate() {
@@ -115,6 +122,7 @@ fn paint_header(p: &mut [u32], row: usize, l: usize) {
     }
 }
 
+/// Recreate the visible boot text and cursor for this field.
 pub fn boot(p: &mut [u32], t: usize) {
     let left = if t == 78 { 28 } else { 16 };
     for (row, text) in BOOT {
@@ -155,6 +163,7 @@ const INSTRUCTIONS: [(usize, usize, &[u8]); 11] = [
     (24, 3, b"  Copyright (C) A&F Software 1983"),
 ];
 
+/// Draw the progressively revealed instruction screen.
 pub fn instructions(p: &mut [u32], t: usize) {
     if t == 1174 || t == 1175 {
         for y in 388..402 {
@@ -216,6 +225,7 @@ pub fn instructions(p: &mut [u32], t: usize) {
 
 // During MODE 7 -> MODE 5 the ULA switches before the old screen clears.
 // The last rows briefly decode the BASIC command line as packed graphics.
+/// Reproduce residual command bytes during the teletext to graphics switch.
 pub fn switch(pixels: &mut [u32], field: usize) {
     if field == 78 {
         for y in 447..512 {

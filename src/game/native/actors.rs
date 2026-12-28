@@ -1,3 +1,5 @@
+//! Actor drawing uses XOR. The schedule chooses one bird or timer update before all contact checks.
+
 use super::super::assets::SpriteId;
 use super::Direction;
 use super::Game;
@@ -17,6 +19,7 @@ use crate::game::state::SpriteColour;
 
 // A descending player can contact the platform one row above
 // the foot probe. The two sides have different edge and subpixel limits.
+/// Test the leading edge against bounds and terrain for the current displacement.
 pub(super) fn check_platform(g: &mut Game) -> bool {
     let dx = g.state.motion.dx;
     let left = dx < 0;
@@ -114,6 +117,7 @@ pub(super) fn check_platform(g: &mut Game) -> bool {
     tile == Tile::Platform
 }
 
+/// Remove an object from the board and toggle its image off.
 pub(super) fn erase_pickup(g: &mut Game, kind: Pickup, x: u8, y: u8) {
     #[cfg(test)]
     let address = sites::ERASE_ITEM[usize::from(kind == Pickup::Grain)];
@@ -134,6 +138,8 @@ pub(super) fn erase_pickup(g: &mut Game, kind: Pickup, x: u8, y: u8) {
     traced!(address + 11, draw_tile(g, x, y, kind.sprite()));
     g.cycles += 38;
 }
+
+/// Toggle the current player pose at its game coordinates.
 pub(super) fn draw_player(g: &mut Game) {
     g.cycles += 35;
     at_site!(
@@ -147,6 +153,8 @@ pub(super) fn draw_player(g: &mut Game) {
         )
     );
 }
+
+/// Toggle the duck at its current wing phase.
 pub(super) fn draw_bird(g: &mut Game) {
     g.cycles += 39;
     snapshot!(g, a = g.a.wrapping_add(15));
@@ -161,6 +169,8 @@ pub(super) fn draw_bird(g: &mut Game) {
         )
     );
 }
+
+/// Resolve the character image and packed screen origin.
 fn draw_character(g: &mut Game, sprite: SpriteId, x: u8, y: u8) {
     #[cfg(test)]
     let call = g.trace_site;
@@ -172,6 +182,7 @@ fn draw_character(g: &mut Game, sprite: SpriteId, x: u8, y: u8) {
 }
 
 // The pecking frame extends eight pixels to the left.
+/// Account for the left-extending feeding pose when toggling a hen.
 pub(super) fn draw_hen(g: &mut Game, index: usize) {
     let hen = g.state.hen(index);
     let frame = hen.pose.sprite();
@@ -198,6 +209,7 @@ pub(super) fn draw_hen(g: &mut Game, index: usize) {
     g.cycles += 64 + if peck { 6 } else { 1 };
 }
 
+/// Toggle one platform at the supplied height.
 pub(super) fn draw_lift(g: &mut Game, height: u8) {
     #[cfg(test)]
     let call = g.trace_site;
@@ -208,6 +220,7 @@ pub(super) fn draw_lift(g: &mut Game, height: u8) {
     traced!(call + 10, xor_sprite(g, position, image, g.state.colour));
 }
 
+/// Erase, advance and redraw only the platform due this turn.
 pub(super) fn animate_lift(g: &mut Game) {
     snapshot!(g, a = g.nz(g.state.lifts));
     g.cycles += 11;
@@ -237,6 +250,7 @@ pub(super) fn animate_lift(g: &mut Game) {
 
 // Every eighth update moves the duck. The halfway slot advances the
 // countdown, and the remaining slots rotate through the hens.
+/// Consume a schedule slot even when the selected hen is absent.
 pub(super) fn update_birds(g: &mut Game) {
     match g.state.schedule.advance() {
         Update::Duck => {
@@ -272,6 +286,7 @@ pub(super) fn update_birds(g: &mut Game) {
     }
 }
 
+/// Accelerate each axis toward the target within the speed limit and reflect at bounds.
 fn steer_duck(g: &mut Game, right: bool, up: bool) {
     const MAX_SPEED: i16 = 5;
     const LOWER_BOUND: u8 = 40;
@@ -304,6 +319,7 @@ fn steer_duck(g: &mut Game, right: bool, up: bool) {
     }
 }
 
+/// Update pursuit when released and refresh the duck animation.
 fn move_duck(g: &mut Game) {
     let mut right = g.state.duck.pose().faces_right();
     g.cycles += 13;
@@ -327,21 +343,28 @@ fn move_duck(g: &mut Game) {
     g.cycles += 56;
 }
 
+/// Bit set of legal paths at a junction.
 #[derive(Clone, Copy, Default)]
 struct Directions(u8);
 
 impl Directions {
+    /// Include a reachable direction.
     const fn insert(&mut self, direction: Direction) {
         self.0 |= direction as u8;
     }
+
+    /// Exclude a route from random selection.
     const fn remove(&mut self, direction: Direction) {
         self.0 &= !(direction as u8);
     }
+
+    /// Intersect choices with a random byte.
     const fn sample(self, byte: u8) -> Self {
         Self(self.0 & byte)
     }
 }
 
+/// Charge the original bit scan and accept exactly one choice.
 fn unique_direction(g: &mut Game, mask: Directions) -> Option<Direction> {
     #[cfg(test)]
     let _call = g.trace_site;
@@ -355,6 +378,7 @@ fn unique_direction(g: &mut Game, mask: Directions) -> Option<Direction> {
     Direction::from_bit(mask.0)
 }
 
+/// Prefer forced paths, filter reversal and retry random masks until unique.
 fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -> Direction {
     if let Some(direction) = at_site!(
         g,
@@ -399,6 +423,7 @@ fn select_direction(g: &mut Game, mut options: Directions, current: Direction) -
     }
 }
 
+/// Probe neighbours and enter the feeding sequence for adjacent grain.
 fn choose_direction(g: &mut Game, mut hen: Hen) -> Hen {
     let (x, y) = (hen.col, hen.row);
     #[cfg(test)]
@@ -464,6 +489,7 @@ fn choose_direction(g: &mut Game, mut hen: Hen) -> Hen {
     hen
 }
 
+/// Run one movement or peck phase, recording grain removed by a hen.
 fn move_hen(g: &mut Game, i: usize) {
     let hen = g.state.hen(i);
     let phase = hen.phase;
@@ -528,13 +554,14 @@ fn move_hen(g: &mut Game, i: usize) {
     }
 }
 
-// Collision bounds use the shortest signed displacement in wrapping byte coordinates.
+/// Interpret byte subtraction as a signed displacement across wrap.
 const fn collision_delta(position: u8, player: u8) -> i8 {
     position.wrapping_sub(player).cast_signed()
 }
 
 const VERTICAL_RADIUS: i8 = 14;
 
+/// Test horizontal range before the height probe, retaining loop timing.
 fn check_hen_contact(g: &mut Game, hen: Hen, more_hens: bool) {
     const HEN_RADIUS: i8 = 5;
     let dx = collision_delta(hen.x, g.state.motion.x);
@@ -553,6 +580,7 @@ fn check_hen_contact(g: &mut Game, hen: Hen, more_hens: bool) {
     }
 }
 
+/// Test every active hen before the released duck even after a hit.
 pub(super) fn collisions(g: &mut Game) {
     let hens = g.state.hen_count;
     g.cycles += if hens == 0 { 6 } else { 10 };
@@ -571,6 +599,7 @@ pub(super) fn collisions(g: &mut Game) {
     check_duck_contact(g);
 }
 
+/// Use the asymmetric horizontal interval and adjusted duck height.
 fn check_duck_contact(g: &mut Game) {
     const DUCK_HORIZONTAL: std::ops::RangeInclusive<i8> = -9..=1;
     snapshot!(g, a = g.nz(g.state.duck.free));

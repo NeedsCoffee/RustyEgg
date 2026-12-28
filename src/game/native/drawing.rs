@@ -1,3 +1,5 @@
+//! VDU text and XOR sprites share packed screen memory. Each path also charges the original display work.
+
 use super::super::assets::SpriteId;
 use super::super::input::Control;
 use super::Caption;
@@ -10,6 +12,7 @@ use super::{PixelPosition, Sprite};
 
 // Keyboard labels are length-prefixed strings, except printable characters
 // (quoted) and function keys (f0 through f9).
+/// Render a matrix key using the caption or character convention for its class.
 pub(super) fn key_label(g: &mut Game, code: u8) {
     use super::super::input::{KeyLabel, Modifier};
     let key = g.key_character(code);
@@ -32,58 +35,65 @@ pub(super) fn key_label(g: &mut Game, code: u8) {
     } else {
         snapshot!(g, y = code);
         g.cycles += 17;
-        if matches!(label, KeyLabel::Printable) {
-            #[cfg(test)]
-            {
-                g.push(key);
-                g.a = 39;
-            }
-            at_site!(g, sites::KEY_LABEL_SITE_EMIT, g.emit(39));
-            #[cfg(test)]
-            {
-                g.pop();
-                g.a = key;
-            }
-            at_site!(g, sites::KEY_LABEL_SITE_EMIT_2, g.emit(key));
-            at_site!(g, sites::KEY_LABEL_SITE_EMIT_3, g.emit(39));
-            snapshot!(g, c = false);
-            g.cycles += 36;
-        } else {
-            g.cycles += if key < 33 { 2 } else { 6 };
-            if let KeyLabel::Special(i, caption) = label {
-                g.cycles += 17 + 5 * i as u64;
-                at_site!(
-                    g,
-                    sites::KEY_LABEL_SITE_DRAW_CAPTION_2,
-                    draw_caption(g, caption)
-                );
-            } else {
-                g.cycles += 60;
-                snapshot!(g, c = key >= 128);
-                if let KeyLabel::Function(number) = label {
-                    #[cfg(test)]
-                    {
-                        g.push(key);
-                        g.a = b'f';
-                    }
-                    at_site!(g, sites::KEY_LABEL_SITE_EMIT_4, g.emit(b'f'));
-                    #[cfg(test)]
-                    {
-                        g.pop();
-                        g.a = b'0' + number;
-                    }
-                    at_site!(g, sites::KEY_LABEL_SITE_EMIT_5, g.emit(b'0' + number));
-                    g.cycles += 36;
-                } else {
-                    g.cycles += if key < 128 { 5 } else { 9 };
-                }
-            }
-        }
+        draw_non_modifier(g, label, key);
     }
     snapshot!(g, a = g.nz(g.state.value));
     g.cycles += 9;
 }
 
+/// Preserve the cost of each unsuccessful lookup even when the label is unknown.
+fn draw_non_modifier(g: &mut Game, label: super::super::input::KeyLabel, key: u8) {
+    use super::super::input::KeyLabel;
+    if matches!(label, KeyLabel::Printable) {
+        #[cfg(test)]
+        {
+            g.push(key);
+            g.a = 39;
+        }
+        at_site!(g, sites::KEY_LABEL_SITE_EMIT, g.emit(39));
+        #[cfg(test)]
+        {
+            g.pop();
+            g.a = key;
+        }
+        at_site!(g, sites::KEY_LABEL_SITE_EMIT_2, g.emit(key));
+        at_site!(g, sites::KEY_LABEL_SITE_EMIT_3, g.emit(39));
+        snapshot!(g, c = false);
+        g.cycles += 36;
+        return;
+    }
+    g.cycles += if key < 33 { 2 } else { 6 };
+    if let KeyLabel::Special(i, caption) = label {
+        g.cycles += 17 + 5 * i as u64;
+        at_site!(
+            g,
+            sites::KEY_LABEL_SITE_DRAW_CAPTION_2,
+            draw_caption(g, caption)
+        );
+        return;
+    }
+    g.cycles += 60;
+    snapshot!(g, c = key >= 128);
+    if let KeyLabel::Function(number) = label {
+        #[cfg(test)]
+        {
+            g.push(key);
+            g.a = b'f';
+        }
+        at_site!(g, sites::KEY_LABEL_SITE_EMIT_4, g.emit(b'f'));
+        #[cfg(test)]
+        {
+            g.pop();
+            g.a = b'0' + number;
+        }
+        at_site!(g, sites::KEY_LABEL_SITE_EMIT_5, g.emit(b'0' + number));
+        g.cycles += 36;
+    } else {
+        g.cycles += if key < 128 { 5 } else { 9 };
+    }
+}
+
+/// Account for the binding lookup before rendering its label.
 fn bound_key(g: &mut Game, code: u8) {
     snapshot!(g, x = !g.a);
     #[cfg(test)]
@@ -101,6 +111,7 @@ pub(super) const KEY_PROMPTS: [(Control, Caption); 5] = [
     (Control::Jump, Caption::Jump),
 ];
 
+/// Draw controls in prompt order rather than input scan order.
 pub(super) fn show_bindings(g: &mut Game) {
     #[cfg(test)]
     {
@@ -123,6 +134,8 @@ pub(super) fn show_bindings(g: &mut Game) {
     );
     g.cycles += 117;
 }
+
+/// Advance one scanline including the extra band-crossing cost.
 const fn next_row(g: &mut Game, offset: usize) -> usize {
     let (next, band_end) = crate::game::mode2::next_row(offset);
     g.cycles += if band_end { 40 } else { 23 };
@@ -141,6 +154,7 @@ const fn next_row(g: &mut Game, offset: usize) -> usize {
     next
 }
 
+/// Convert a tile position into a sprite origin.
 pub(super) fn draw_tile(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     #[cfg(test)]
     {
@@ -169,6 +183,7 @@ pub(super) fn draw_tile(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     g.cycles += 59;
 }
 
+/// Submit a caption with the original call overhead.
 pub(super) fn draw_caption(g: &mut Game, caption: Caption) {
     #[cfg(test)]
     let call = g.trace_site;
@@ -178,6 +193,8 @@ pub(super) fn draw_caption(g: &mut Game, caption: Caption) {
     }
     traced!(call, print_string(g, caption));
 }
+
+/// Substitute palette or row parameters without allocating a modified caption.
 fn print_string(g: &mut Game, caption: Caption) {
     let (bytes, extra) = caption.content();
     let coordinate;
@@ -210,6 +227,7 @@ fn print_string(g: &mut Game, caption: Caption) {
     }
 }
 
+/// Emit the one-based player digit.
 pub(super) fn show_player_number(g: &mut Game) {
     #[cfg(test)]
     let call = g.trace_site;
@@ -218,6 +236,7 @@ pub(super) fn show_player_number(g: &mut Game) {
 }
 
 // XOR draws and erases a sprite with the same operation.
+/// Walk monochrome rows and toggle only set pixels in the selected ink.
 pub(super) fn xor_sprite(
     g: &mut Game,
     position: PixelPosition,
