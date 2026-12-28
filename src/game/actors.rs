@@ -379,6 +379,7 @@ impl Schedule {
     pub(super) fn tick(self) -> u8 {
         self.tick
     }
+
     /// Use the shorter hen rotation from difficulty four.
     pub(super) fn new(difficulty: u8) -> Self {
         // Empty slots still consume a turn on levels with fewer hens.

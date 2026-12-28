@@ -42,7 +42,9 @@ struct Session {
     intro: intro::Intro,
     loader: bool,
     name: String,
+    /// Next step deadline in milliseconds from host startup.
     next: u64,
+    /// Sound timeline, excluding the waits leading to the first input tick.
     simulation_ms: u64,
     commands: Vec<audio::Command>,
 }
@@ -62,6 +64,7 @@ impl Session {
             commands: vec![],
         }
     }
+
     /// Consume completed changes once, delivering keys before rankings.
     fn deliver_saves<C>(
         &mut self,

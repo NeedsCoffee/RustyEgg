@@ -83,6 +83,7 @@ impl Decoder {
     pub(super) const fn at_command_start(&self) -> bool {
         self.used == 0
     }
+
     /// Collect parameters and execute a complete VDU operation.
     pub(super) fn write(&mut self, screen: &mut [u8; SCREEN_BYTES], b: u8) {
         self.bytes[self.used] = b;

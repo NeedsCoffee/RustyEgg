@@ -123,6 +123,7 @@ impl Controls {
     pub(super) fn raw(self) -> u8 {
         self.0
     }
+
     /// Mirror the prompt counter in the shared reference byte.
     #[cfg(test)]
     pub(super) fn advance_prompt(&mut self) {
@@ -140,22 +141,27 @@ impl Controls {
     pub(super) const fn press(&mut self, slot: Control) {
         self.0 |= 1 << slot as usize;
     }
+
     /// Whether all input bits are clear.
     pub(super) const fn idle(self) -> bool {
         self.0 == 0
     }
+
     /// Test the high abort bit.
     pub(super) const fn quit(self) -> bool {
         self.0 & Self::QUIT.0 != 0
     }
+
     /// Test jump independently of movement.
     pub(super) const fn jump(self) -> bool {
         self.0 & Self::JUMP != 0
     }
+
     /// Count held directions before cancellation for timing.
     pub(super) const fn direction_count(self) -> u32 {
         (self.0 & (Self::RIGHT | Self::LEFT | Self::DOWN | Self::UP)).count_ones()
     }
+
     /// Cancel opposite keys and return horizontal and doubled vertical deltas.
     pub(super) fn movement(self) -> (i8, i8) {
         let pressed = |key| i8::from(self.0 & key != 0);

@@ -17,6 +17,7 @@ pub struct Chip {
     previous: f64,
     filtered: f64,
 }
+
 /// Look up a BBC pitch in the little-endian divisor table.
 pub fn pitch_divider(pitch: u8) -> u16 {
     const TABLE: &[u8; 512] = include_bytes!("../assets/divisors.bin");
@@ -30,6 +31,7 @@ impl Chip {
     pub const fn period(&self, voice: usize) -> u16 {
         self.periods[voice]
     }
+
     /// Read four-bit attenuation for a voice in 0..4.
     pub const fn attenuation(&self, voice: usize) -> u8 {
         self.attenuation[voice]
@@ -39,10 +41,12 @@ impl Chip {
     pub const fn latch_pitch(voice: usize, divider: u16) -> u8 {
         0x80 | (voice.to_le_bytes()[0] * 32) | (divider.to_le_bytes()[0] & 15)
     }
+
     /// Encode the remaining high divider bits.
     pub const fn continue_pitch(divider: u16) -> u8 {
         (divider >> 4).to_le_bytes()[0]
     }
+
     /// Encode the voice volume latch and four-bit attenuation.
     pub const fn set_level(voice: usize, level: u8) -> u8 {
         0x90 | (voice.to_le_bytes()[0] * 32) | level
@@ -70,6 +74,7 @@ impl Chip {
             filtered: 0.,
         }
     }
+
     /// Apply a latch or continuation byte using the previously selected register.
     pub fn write(&mut self, value: u8) {
         self.until_edge = 0;
@@ -151,6 +156,7 @@ impl Chip {
             }
         }
     }
+
     /// Advance exactly one internal clock tick.
     pub fn sample(&mut self) -> f32 {
         if self.until_edge == 0 {
@@ -160,6 +166,7 @@ impl Chip {
         self.until_edge -= 1;
         self.filter(0.)
     }
+
     /// Recompute the instantaneous mix and next edge deadline.
     fn edge_sample(&mut self) -> f32 {
         let mix = self.advance_dividers();
@@ -167,6 +174,7 @@ impl Chip {
         self.previous = mix;
         self.filter(delta)
     }
+
     /// Apply the coupling filter while retaining the original rounding order.
     fn filter(&mut self, delta: f64) -> f32 {
         // BBC output coupling capacitor, 10 kOhm and 4.7 uF.

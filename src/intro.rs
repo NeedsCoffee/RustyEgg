@@ -34,22 +34,26 @@ impl Intro {
     pub const fn new() -> Self {
         Self { next: 0 }
     }
+
     /// Jump to the final instruction image in tests.
     #[cfg(test)]
     pub fn skip(&mut self, pixels: &mut [u32]) {
         self.display(usize::from(LAST_FIELD), pixels);
     }
+
     /// Whether at least one undrawn change is now due.
     pub fn pending(&self, field: usize) -> bool {
         FIELDS
             .get(self.next)
             .is_some_and(|&t| usize::from(t) <= field)
     }
+
     /// Advance a test image and return completion.
     #[cfg(test)]
     pub fn display(&mut self, field: usize, pixels: &mut [u32]) -> bool {
         self.advance(field, pixels).complete
     }
+
     /// Render the latest due field into the full session buffer, skipping obsolete changes.
     pub fn advance(&mut self, field: usize, pixels: &mut [u32]) -> Progress {
         let changed = self.pending(field);

@@ -165,6 +165,7 @@ pub(super) const BONUS_BASE: u16 = 7574;
 pub(super) const INSTRUCTIONS: [u16; 2] = [11433, 11394];
 pub(super) const TIMER: (u16, u16) = (9902, 10003);
 pub(super) const BONUS: (u16, u16) = (9954, 10022);
+/// Return the call site for a non-idle direction probe.
 pub(super) fn hen_probe(direction: super::Direction) -> u16 {
     use super::Direction::*;
     match direction {

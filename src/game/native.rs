@@ -136,6 +136,7 @@ fn pixel_position(g: &mut Game, x: u8, y: u8) -> PixelPosition {
     }
     position
 }
+
 /// Resolve image data and charge the original metadata lookup.
 fn select_sprite(g: &mut Game, sprite: super::assets::SpriteId) -> &'static Sprite {
     g.cycles += 91;

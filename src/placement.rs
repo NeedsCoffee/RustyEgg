@@ -53,7 +53,6 @@ pub fn center(window: &mut minifb::Window) {
 
 /// Install shared icons and size a borrowed HWND on its nearest monitor.
 pub fn center_handle(hwnd: windows_sys::Win32::Foundation::HWND) {
-    // The borrowed window owns the handle for the duration of these calls.
     // SAFETY: The caller retains the HWND. Monitor and rectangle outputs point to live local records.
     unsafe {
         // The executable icon is resource 1. Windows owns the shared handles.

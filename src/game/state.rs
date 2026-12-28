@@ -54,7 +54,9 @@ pub(super) struct GameState {
     system: [u8; 25],
     #[cfg(test)]
     pub(super) menu_depth: u8,
+    /// Remaining scheduled clock slots suppressed by grain.
     pub(super) freeze: u8,
+    /// Decimal hundreds, tens and units in display order.
     pub(super) timer: [u8; 3],
     #[cfg(test)]
     pub(super) lives: [u8; 4],
@@ -76,6 +78,7 @@ pub(super) struct GameState {
     #[cfg(test)]
     pub(super) score_x: u8,
     pub(super) motion: PlayerMotion,
+    /// Completed groups of eight layouts in the current level byte.
     pub(super) difficulty: u8,
     #[cfg(test)]
     pub(super) record: u8,
@@ -211,7 +214,9 @@ pub(super) struct PlayerMotion {
     action: Action,
     #[cfg(test)]
     pub(super) action: u8,
+    /// Wrapping action age used by jump and fall acceleration.
     pub(super) age: u8,
+    /// Horizontal velocity retained across airborne steps.
     pub(super) drift: i8,
     #[cfg(test)]
     facing: i8,
@@ -225,6 +230,7 @@ impl PlayerMotion {
         self.x = 60;
         self.y = 32;
     }
+
     /// Reset alignment for the first movement step.
     pub(super) const fn align_at_spawn(&mut self) {
         [self.tile_x, self.tile_y] = [7, 2];
@@ -267,6 +273,7 @@ impl GameState {
     pub(super) fn iter(&self) -> std::slice::Iter<'_, u8> {
         self[..].iter()
     }
+
     /// Visit writable bytes of the comparison image.
     pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, u8> {
         self[..].iter_mut()
@@ -358,6 +365,7 @@ impl GameState {
     pub(super) const fn hen(&self, index: usize) -> Hen {
         self.hens[index]
     }
+
     /// Reconstruct one hen from reference arrays.
     #[cfg(test)]
     pub(super) fn hen(&self, index: usize) -> Hen {
@@ -580,6 +588,7 @@ impl GameState {
     pub(super) const fn facing(&self) -> Facing {
         self.motion.facing
     }
+
     /// Decode orientation from the sign of the reference byte.
     #[cfg(test)]
     pub(super) fn facing(&self) -> Facing {

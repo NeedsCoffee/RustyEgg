@@ -234,6 +234,7 @@ fn seed_actors(g: &mut Game, layout: &super::super::assets::Layout) {
         g.nz(0);
     }
 }
+
 /// Draw one board image using the active ink.
 fn stamp(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     #[cfg(test)]
@@ -252,6 +253,7 @@ fn hud_digit(g: &mut Game, x: u8, digit: u8) {
     snapshot!(g, x = x, y = 231, a = digit);
     traced!(call, draw_digit(g, x, 231, digit));
 }
+
 /// Set initial hundreds from difficulty and return the branch cost.
 fn initialise_timer(g: &mut Game) -> u64 {
     let difficulty = g.state.difficulty / 2;
@@ -321,6 +323,7 @@ fn draw_hud(g: &mut Game, timer_cost: u64) {
     draw_level_number(g);
     draw_bonus_and_timer(g, timer_cost);
 }
+
 /// Draw the wrapped level number with conditional hundreds.
 fn draw_level_number(g: &mut Game) {
     let level = g.state.level_number();
@@ -351,6 +354,7 @@ fn draw_level_number(g: &mut Game) {
         hud_digit(g, 69, level % 10)
     );
 }
+
 /// Paint both three-digit counters with the timer setup cost.
 fn draw_bonus_and_timer(g: &mut Game, timer_cost: u64) {
     at_site!(
@@ -465,6 +469,7 @@ pub(super) fn initialise_players(g: &mut Game) {
     );
     g.cycles += 674;
 }
+
 /// Prepare attract-mode player state.
 pub(super) fn title_screen(g: &mut Game) {
     g.state.player_count = super::super::state::GameState::PLAYER_SLOTS;
@@ -476,6 +481,7 @@ pub(super) fn title_screen(g: &mut Game) {
     traced!(sites::TITLE_SCREEN_TO_RESET_STATE, reset_state(g));
     g.cycles += 26;
 }
+
 /// Position title glyphs with the gap between words.
 pub(super) fn draw_title(g: &mut Game) {
     g.state.colour = SpriteColour::YELLOW;
@@ -493,6 +499,7 @@ pub(super) fn draw_title(g: &mut Game) {
     }
     g.cycles += 131;
 }
+
 /// Display start and redefinition prompts.
 pub(super) fn instructions(g: &mut Game) {
     at_site!(
@@ -502,6 +509,7 @@ pub(super) fn instructions(g: &mut Game) {
     );
     g.cycles += 16;
 }
+
 /// Toggle a single title image at the supplied position.
 fn title_sprite(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     #[cfg(test)]
@@ -525,6 +533,7 @@ fn title_sprite(g: &mut Game, x: u8, y: u8, sprite: SpriteId) {
     );
     g.cycles += 31;
 }
+
 /// Consume a pending extra life and update its display.
 pub(super) fn award_life(g: &mut Game) {
     snapshot!(g, a = g.nz(g.state.extra_life));
@@ -540,6 +549,7 @@ pub(super) fn award_life(g: &mut Game) {
     g.nz(g.state.lives(g.state.player));
     g.cycles += 32;
 }
+
 /// Draw a life icon only within the panel capacity.
 pub(super) fn draw_life(g: &mut Game) {
     g.state.colour = SpriteColour::ALT_YELLOW;

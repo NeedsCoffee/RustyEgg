@@ -39,6 +39,7 @@ impl PlayerRecord {
     pub(super) fn reset_pickups(&mut self) {
         self.pickups = Default::default();
     }
+
     /// Read an object flag by its layout index within the pickup kind.
     pub(super) fn collected(&self, kind: Pickup, index: u8) -> bool {
         let flag = self.pickups[kind as usize][usize::from(index)];
@@ -51,6 +52,7 @@ impl PlayerRecord {
             flag
         }
     }
+
     /// Remember a removed object so rebuilding this level omits it.
     pub(super) fn collect(&mut self, kind: Pickup, index: u8) {
         let flag = &mut self.pickups[kind as usize][usize::from(index)];

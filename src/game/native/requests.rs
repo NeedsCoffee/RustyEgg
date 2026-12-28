@@ -44,6 +44,7 @@ pub(super) fn poll_key(g: &mut Game, key: FixedKey, next: Phase) -> Phase {
     snapshot!(g, x = !(key as u8), y = 255, a = g.nz(129));
     await_host(g, operation, next, 12)
 }
+
 /// Yield a note whose admission may stall on queue capacity.
 pub(super) fn sound(g: &mut Game, note: Note, next: Phase) -> Phase {
     let operation = Request::Sound(note);
@@ -59,6 +60,7 @@ pub(super) fn sound(g: &mut Game, note: Note, next: Phase) -> Phase {
     );
     await_host(g, operation, next, 12)
 }
+
 /// Request a game delay in original wait units, leaving conversion to the host.
 pub(super) fn wait(g: &mut Game, units: u8, next: Phase) -> Phase {
     let operation = Request::DelayFor(units);

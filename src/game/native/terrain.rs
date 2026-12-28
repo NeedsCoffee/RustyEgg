@@ -17,12 +17,14 @@ fn read_tile(g: &mut Game, x: u8, y: u8) -> Tile {
     snapshot!(g, a = g.nz(tile.byte()));
     tile
 }
+
 /// Write a known in-bounds cell and charge the address-dependent cost.
 pub(super) fn store_tile(g: &mut Game, x: u8, y: u8, tile: Tile) {
     let index = traced!(sites::STORE_TILE_TO_TILE_INDEX, tile_index(g, x, y));
     g.cycles += timing::tile_write(index);
     g.state.board.store(index, tile);
 }
+
 /// Compute a row-major index while tracing the reference byte arithmetic.
 pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
     let row = Board::offset(0, y);
@@ -48,6 +50,7 @@ pub(super) fn tile_index(g: &mut Game, x: u8, y: u8) -> usize {
     }
     index
 }
+
 /// Read terrain at a game probe site with its caller context.
 pub(super) fn probe(g: &mut Game, x: u8, y: u8) -> Tile {
     #[cfg(test)]

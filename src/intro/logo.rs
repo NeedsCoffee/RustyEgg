@@ -9,6 +9,7 @@ struct Ray {
     clip: i32,
     triangle: (i32, i32, i32, i32),
 }
+
 /// Intermediate indexed drawing surface before palette expansion.
 struct Canvas {
     ink: Vec<u8>,
@@ -18,16 +19,19 @@ impl Canvas {
     const fn project(x: i32, y: i32) -> Point {
         (81 + x.div_euclid(8), 131 - y.div_euclid(4))
     }
+
     /// Paint a horizontal interval in one colour.
     fn span(&mut self, y: i32, left: i32, right: i32, c: u8) {
         self.ink
             [usize::try_from(y * 160 + left).unwrap()..=usize::try_from(y * 160 + right).unwrap()]
             .fill(c);
     }
+
     /// Draw a filled triangle over the available scanlines.
     fn triangle(&mut self, a: Point, b: Point, c: Point, ink: u8) {
         self.clipped_triangle(a, b, c, ink, 0..256);
     }
+
     /// Walk edges and fill only lines already visible to the beam.
     fn clipped_triangle(
         &mut self,
@@ -60,6 +64,7 @@ impl Canvas {
             }
         }
     }
+
     /// Clip glyph rows independently to reproduce partial field updates.
     fn text(&mut self, x: i32, y: i32, s: &[u8], c: u8, clip: [i32; 7]) {
         for (i, &ch) in s.iter().enumerate() {
@@ -261,6 +266,7 @@ impl Canvas {
         }
     }
 }
+
 /// Compose the graphics for the selected loader field.
 pub fn draw(p: &mut [u32], t: usize) {
     let mut c = Canvas {

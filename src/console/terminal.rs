@@ -163,10 +163,12 @@ impl Terminal {
     pub fn down(&self, key: Key) -> bool {
         self.keys.state.held[code(key)]
     }
+
     /// Return the down edge latched during this drain.
     pub fn pressed(&self, key: Key) -> bool {
         self.keys.state.pressed[code(key)]
     }
+
     /// Recognise termination signals, F12 or left Ctrl+C.
     pub fn quit(&self) -> bool {
         STOP.load(Ordering::Relaxed)

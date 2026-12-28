@@ -24,7 +24,6 @@ struct FrameContext {
 
 const CYCLES_PER_MS: u64 = 2_000;
 
-// The host clock wraps at 16 bits after each duration calculation.
 /// Keep the low sixteen bits of a host duration.
 const fn wrapping_millis(value: u64) -> u16 {
     let [low, high, ..] = value.to_le_bytes();
@@ -201,6 +200,7 @@ impl Note {
             duration,
         }
     }
+
     /// Replace pending tones on channel three.
     const fn immediate_tone(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
@@ -210,6 +210,7 @@ impl Note {
             duration,
         }
     }
+
     /// Replace pending noise on channel zero.
     const fn immediate_noise(envelope: u8, pitch: u8, duration: u8) -> Self {
         Self {
@@ -221,6 +222,7 @@ impl Note {
     }
 
     /// Count 10 ms services, accounting for immediate launch of flushing notes.
+    /// Flushing notes require a nonzero duration to avoid subtraction underflow.
     #[must_use]
     pub fn services(self) -> u16 {
         5 * u16::from(self.duration) - u16::from(self.flushes_queue())
@@ -231,6 +233,7 @@ impl Note {
     pub fn voice(self) -> usize {
         3 - usize::from(self.channel & Self::CHANNEL_MASK)
     }
+
     /// Whether bit four requests replacement of pending notes.
     #[must_use]
     pub const fn flushes_queue(self) -> bool {
@@ -251,6 +254,7 @@ impl Note {
             0,
         ]
     }
+
     /// Decode a complete canonical block and reject nonzero high bytes.
     #[cfg(test)]
     fn from_command(bytes: &[u8]) -> Self {
@@ -264,6 +268,7 @@ impl Note {
         note
     }
 }
+
 /// Service requested by a suspended phase.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 enum Request {
@@ -326,12 +331,14 @@ impl Game {
             ..Self::boot()
         }
     }
+
     /// Replace the current life count without changing turn order.
     pub fn set_player_lives(&mut self, lives: u8) {
         *self.state.active_lives_mut() = lives;
     }
 
     /// Replace the working score after checking its decimal representation.
+    ///
     /// # Panics
     /// Panics if any digit is greater than nine.
     pub fn set_player_score(&mut self, score: Score) {
@@ -354,6 +361,7 @@ impl Game {
     pub fn screen(&self) -> &[u8; mode2::SCREEN_BYTES] {
         &self.state.screen
     }
+
     /// Translate a matrix code, returning zero outside the keyboard table.
     #[must_use]
     pub fn key_character(&self, code: u8) -> u8 {
@@ -363,6 +371,7 @@ impl Game {
         let table = KEY_CHARACTERS;
         table.get(usize::from(code)).copied().unwrap_or_default()
     }
+
     /// Look up a control by polling index, returning None outside the five slots.
     #[must_use]
     pub fn checked_binding(&self, index: usize) -> Option<u8> {
@@ -372,12 +381,14 @@ impl Game {
     }
 
     /// Read the matrix code at a known polling index.
+    ///
     /// # Panics
     /// Panics for indices outside the five control slots.
     #[must_use]
     pub fn binding(&self, index: usize) -> u8 {
         self.state.bindings.key(input::Control::POLL[index])
     }
+
     /// Initialise the boot phase and original motion and actor defaults.
     #[must_use]
     pub fn boot() -> Self {
@@ -467,27 +478,33 @@ impl Game {
             ticks: 0,
         }
     }
+
     /// Stage polling-order key codes until boot finishes writing defaults.
     pub const fn restore_keys_on_boot(&mut self, keys: [u8; 5]) {
         self.initial_keys = Some(keys);
     }
+
     /// Consume the completed binding notification once.
     pub fn take_completed_keys(&mut self) -> Option<[u8; 5]> {
         std::mem::take(&mut self.pending_saves.keys).then(|| self.state.bindings.keys())
     }
+
     /// Stage rankings until boot finishes writing defaults.
     pub const fn restore_scores_on_boot(&mut self, scores: HighScores) {
         self.initial_scores = Some(scores);
     }
+
     /// Consume the ranking notification and borrow the updated table.
     pub fn take_completed_scores(&mut self) -> Option<&HighScores> {
         std::mem::take(&mut self.pending_saves.scores).then_some(&self.state.rankings)
     }
+
     /// Whether the active host request accepts a score name.
     #[must_use]
     pub fn entering_name(&self) -> bool {
         matches!(self.operation(), Request::Name)
     }
+
     /// Redraw the padded editor field without moving the saved cursor.
     pub fn echo_name(&mut self, text: &str) {
         let cursor = self.vdu.cursor;
@@ -496,6 +513,7 @@ impl Game {
         }
         self.vdu.cursor = cursor;
     }
+
     /// Charge branch cycles and return the destination.
     #[cfg(not(test))]
     const fn transition(&mut self, next: Phase, cycles: u64) -> Phase {
@@ -562,6 +580,7 @@ impl Game {
         }
         self.write(byte);
     }
+
     /// Dispatch a single phase through the selected engine.
     fn run_phase(&mut self, phase: Phase) -> Phase {
         #[cfg(test)]
@@ -575,28 +594,34 @@ impl Game {
     pub fn clear_keys(&mut self) {
         self.keys.clear();
     }
+
     /// Append a matrix code in host scan order.
     pub fn press_key(&mut self, code: u8) {
         self.keys.push(code);
     }
+
     /// Queue editor text for the suspended name request.
     pub fn submit_name(&mut self, name: String) {
         self.name = Some(name);
     }
+
     /// Whether the editor still needs a submission.
     #[must_use]
     pub fn awaiting_name(&self) -> bool {
         self.entering_name() && self.name.is_none()
     }
+
     /// Consume pending notes in issue order.
     pub fn drain_sounds(&mut self) -> impl Iterator<Item = SoundEvent> + '_ {
         self.sounds.drain(..)
     }
+
     /// Count arrivals at the gameplay input boundary.
     #[must_use]
     pub const fn ticks(&self) -> usize {
         self.ticks
     }
+
     /// Delay in milliseconds before the next scheduled step.
     #[must_use]
     pub const fn step_ms(&self) -> u16 {
@@ -927,6 +952,7 @@ impl Game {
         }
         self.phase = self.after_request();
     }
+
     /// Run phases until the host must present, wait or collect more input.
     fn advance_frame(&mut self) {
         #[cfg(test)]

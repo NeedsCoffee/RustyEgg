@@ -30,6 +30,7 @@ impl Shared {
         }
         !self.stopped.load(Ordering::Acquire)
     }
+
     /// Release a startup waiter on either outcome.
     fn notify(&self) {
         // SAFETY: The event stays open while this Shared reference exists.
@@ -37,6 +38,7 @@ impl Shared {
             SetEvent(self.ready.as_raw_handle());
         }
     }
+
     /// Publish termination before waking a potentially blocked creator.
     fn worker_exited(&self) {
         self.stopped.store(true, Ordering::Release);
@@ -93,6 +95,7 @@ impl Playback {
         let playback = Self { shared, thread };
         playback.shared.wait_for_start().then_some(playback)
     }
+
     /// Move queued commands to a live worker in submission order.
     pub fn submit(&self, commands: &mut Vec<Command>) {
         if !commands.is_empty() && !self.shared.stopped.load(Ordering::Acquire) {
@@ -228,7 +231,7 @@ fn initialize(client: &IAudioClient) -> Option<DeviceFormat> {
 
 /// Fill only unused frames on each device notification, ending on stop or device error.
 fn play(shared: &Shared) -> Option<()> {
-    // SAFETY: The worker owns this COM apartment’s interfaces. The event outlives the client.
+    // SAFETY: COM is initialised on this worker and interfaces stay here. The event outlives the client.
     // GetBuffer grants exclusive frames in the negotiated format until ReleaseBuffer.
     unsafe {
         let available = event()?;

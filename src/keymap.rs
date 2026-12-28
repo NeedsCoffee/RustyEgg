@@ -202,15 +202,18 @@ impl<const COUNT: usize> KeyState<COUNT> {
             pressed: [false; COUNT],
         }
     }
+
     /// Latch a rising edge at an in-range index even if released before polling.
     pub fn feed(&mut self, key: usize, down: bool) {
         self.pressed[key] |= down && !self.held[key];
         self.held[key] = down;
     }
+
     /// Consume press edges while retaining held state.
     pub fn clear_edges(&mut self) {
         self.pressed.fill(false);
     }
+
     /// Discard held keys as well as edges after focus changes.
     #[cfg(target_arch = "wasm32")]
     pub fn reset(&mut self) {

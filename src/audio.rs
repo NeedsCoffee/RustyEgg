@@ -106,7 +106,8 @@ impl Voice {
         }
         self.queue.push_back(note);
     }
-    /// Return chip ticks before the first write for this service path.
+
+    /// Return the delay this voice adds to the interrupt’s running write offset.
     fn service_latency(&self, noise: bool, attack: bool, recent_pitch: bool) -> u64 {
         match (noise, attack) {
             (true, true) => 250,
@@ -171,10 +172,12 @@ impl Synth {
             last_pitch_change: None,
         }
     }
+
     /// Route a note to its mapped chip voice.
     fn enqueue(&mut self, note: Note) {
         self.voices[note.voice()].enqueue(note);
     }
+
     /// Schedule register changes in interrupt order with per-voice latency.
     fn service(&mut self) {
         // Sample offsets from the 100 Hz IRQ. Starting notes incurs
@@ -215,6 +218,7 @@ impl Synth {
             }
         }
     }
+
     /// Service queues before applying writes due on this chip tick.
     fn apply_events(&mut self) {
         if self.clock.is_multiple_of(SERVICE) {
@@ -227,6 +231,7 @@ impl Synth {
         }
     }
 }
+
 /// Messages sent by the session in simulation order.
 #[derive(Clone, Copy)]
 pub enum Command {
@@ -267,12 +272,14 @@ impl Output {
             rate,
         }
     }
+
     /// Queue a simulation timestamp in milliseconds for the next service.
     fn schedule(&mut self, time: u64, note: Note) {
         let due = service_time(time);
         self.next_event = self.next_event.min(due);
         self.queue.push_back((due, note));
     }
+
     /// Admit due notes and locate the next interrupt or earlier register write.
     fn process_events(&mut self) {
         let clock = self.synth.clock;
@@ -287,6 +294,7 @@ impl Output {
             self.next_event = self.next_event.min(write);
         }
     }
+
     /// Average one device interval, splitting at every pending chip event.
     fn sample(&mut self) -> f32 {
         let mut sum = 0.;
@@ -327,6 +335,7 @@ impl Mixer {
             position: Some(0),
         }
     }
+
     /// Apply a command using the current buffer length in frames for startup preroll.
     pub fn command(&mut self, command: Command, frames: usize) {
         match command {
@@ -339,6 +348,7 @@ impl Mixer {
             Command::Sound(ms, note) => self.output.schedule(ms, note),
         }
     }
+
     /// Return the next loader, silence or gameplay sample and advance that timeline.
     pub fn sample(&mut self) -> f32 {
         if let Some(position) = self.position {

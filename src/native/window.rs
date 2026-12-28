@@ -114,14 +114,17 @@ impl Window {
             })
         }
     }
+
     /// Borrow exclusively until the caller finishes polling, before message dispatch.
     pub fn session(&self) -> RefMut<'_, Session> {
         self.state.session.borrow_mut()
     }
-    /// Whether WM_NCDESTROY has yet to disconnect this window.
+
+    /// Return true until WM_NCDESTROY disconnects this window.
     pub fn opened(&self) -> bool {
         self.state.open.get()
     }
+
     /// Report save failures without interrupting the game loop.
     pub(super) fn title(&self, text: Title) {
         // SAFETY: The title is a static, terminated UTF-16 string copied by Win32.
@@ -129,14 +132,17 @@ impl Window {
             SetWindowTextW(self.hwnd, text.wide());
         }
     }
+
     /// Read the latest physical scan state including the extended key bit.
     pub fn down(&self, key: Key) -> bool {
         self.state.down[SCANS[key as usize]].get()
     }
+
     /// Read the edge captured before the last message pump.
     pub fn pressed(&self, key: Key) -> bool {
         self.keys.pressed[key as usize]
     }
+
     /// Invalidate changed content, snapshot key edges, then dispatch queued messages.
     pub fn present(&mut self, changed: bool) {
         let size = client(self.hwnd);

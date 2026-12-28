@@ -77,6 +77,7 @@ fn score_digit(g: &mut Game, place: u8, old: u8, new: u8) {
     g.cycles += 57 + 7 * u64::from(place + 1);
     snapshot!(g, x = g.nz(place));
 }
+
 /// Draw a decimal image at game coordinates.
 pub(super) fn draw_digit(g: &mut Game, x: u8, y: u8, digit: u8) {
     #[cfg(test)]
@@ -122,6 +123,7 @@ pub(super) fn seed_scores(g: &mut Game) {
     g.nz(g.state.counter);
     snapshot!(g, a = 1, y = 4, c = true);
 }
+
 /// Convert row index to a VDU coordinate.
 fn row_y(index: usize) -> u16 {
     704 - 48 * u16::try_from(index).unwrap()
@@ -193,6 +195,7 @@ fn insert_score(g: &mut Game, index: usize) {
     }
     g.cycles += 77 + (last - index) as u64 * 611;
 }
+
 /// Render ranked scores with fixed-width names.
 pub(super) fn show_scores(g: &mut Game) {
     #[cfg(test)]

@@ -28,7 +28,7 @@ pub(super) fn player_input(action: Action, directions: u32) -> u64 {
     41 + 4 * u64::from(directions) + dispatch
 }
 
-/// Price the animation path using facing, offset and movement.
+/// Count cycles for the animation path using facing, offset and movement.
 pub(super) fn player_pose(facing: Facing, offset: u8, climbing: bool, moving: bool) -> u64 {
     let facing_cost = match facing {
         Facing::Front => 11,
@@ -81,14 +81,13 @@ pub(super) fn tile_write(index: usize) -> u64 {
     19 + u64::from(index >= PAGE_SIZE)
 }
 
-// The direction scan examined every bit through the highest set bit.
 /// Count bit tests through the highest candidate.
 pub(super) fn direction_scan(mask: u8) -> u64 {
     let bits = mask.bit_width().max(1);
     10 + u64::from(bits * 10 + mask.count_ones())
 }
 
-/// Price a half step or full tile crossing.
+/// Count cycles for a half step or full tile crossing.
 pub(super) fn hen_step(direction: Direction, changes_tile: bool) -> u64 {
     let travel = match direction {
         Direction::Left => 9,
@@ -179,7 +178,7 @@ pub(super) const fn death_check(next: super::Phase, already_dead: bool) -> u64 {
     }
 }
 
-/// Price one of the three legal post-level destinations.
+/// Count cycles for one of the three legal post-level destinations.
 pub(super) fn level_check(next: super::Phase) -> u64 {
     match next {
         super::Phase::StartBonus => 6,
@@ -215,11 +214,13 @@ pub(super) const fn lift_contact(slot: usize, moving: bool) -> u64 {
 pub(super) fn ladder_retry(high: bool) -> u64 {
     26 + u64::from(high)
 }
+
 /// Preserve direction-dependent edge timing.
 pub(super) const fn walk_off_edge(right: bool) -> u64 {
     if right { 33 } else { 30 }
 }
-/// Price removal of the reverse path at a junction.
+
+/// Count cycles for removal of the reverse path at a junction.
 pub(super) const fn filter_reverse(direction: Direction) -> u64 {
     if direction.horizontal() { 33 } else { 31 }
 }

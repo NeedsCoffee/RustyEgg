@@ -956,6 +956,7 @@ impl Caption {
             Self::UpArrow => (b"Up Arrow", 0),
 }
     }
+
     /// Recover the original caption address for tracing.
     #[cfg(test)]
     pub fn address(self) -> u16 {
@@ -1043,19 +1044,23 @@ impl SpriteId {
     pub(super) const fn cage(released: bool) -> Self {
         if released { Self(20) } else { Self(19) }
     }
+
     /// Select a decimal HUD glyph.
     pub(super) const fn digit(value: u8) -> Self {
         Self(value.wrapping_add(31))
     }
+
     /// Wrap an existing game image code.
     pub(super) const fn from_code(code: u8) -> Self {
         Self(code)
     }
+
     /// Recover the original image number.
     #[cfg(test)]
     pub(super) const fn code(self) -> u8 {
         self.0
     }
+
     /// Resolve a valid nonzero sprite code or panic on invalid data.
     pub(super) fn image(self) -> &'static Sprite {
         &SPRITES[usize::from(self.0) - 1]

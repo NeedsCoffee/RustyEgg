@@ -138,6 +138,7 @@ pub(super) fn erase_pickup(g: &mut Game, kind: Pickup, x: u8, y: u8) {
     traced!(address + 11, draw_tile(g, x, y, kind.sprite()));
     g.cycles += 38;
 }
+
 /// Toggle the current player pose at its game coordinates.
 pub(super) fn draw_player(g: &mut Game) {
     g.cycles += 35;
@@ -152,6 +153,7 @@ pub(super) fn draw_player(g: &mut Game) {
         )
     );
 }
+
 /// Toggle the duck at its current wing phase.
 pub(super) fn draw_bird(g: &mut Game) {
     g.cycles += 39;
@@ -167,6 +169,7 @@ pub(super) fn draw_bird(g: &mut Game) {
         )
     );
 }
+
 /// Resolve the character image and packed screen origin.
 fn draw_character(g: &mut Game, sprite: SpriteId, x: u8, y: u8) {
     #[cfg(test)]
@@ -349,10 +352,12 @@ impl Directions {
     const fn insert(&mut self, direction: Direction) {
         self.0 |= direction as u8;
     }
+
     /// Exclude a route from random selection.
     const fn remove(&mut self, direction: Direction) {
         self.0 &= !(direction as u8);
     }
+
     /// Intersect choices with a random byte.
     const fn sample(self, byte: u8) -> Self {
         Self(self.0 & byte)
@@ -549,7 +554,6 @@ fn move_hen(g: &mut Game, i: usize) {
     }
 }
 
-// Collision bounds use the shortest signed displacement in wrapping byte coordinates.
 /// Interpret byte subtraction as a signed displacement across wrap.
 const fn collision_delta(position: u8, player: u8) -> i8 {
     position.wrapping_sub(player).cast_signed()

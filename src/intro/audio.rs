@@ -101,6 +101,7 @@ impl LoaderAudio {
         }
         self.last
     }
+
     /// Apply writes before their chip ticks and quantise the average to signed 8-bit audio.
     fn next(&mut self) -> i8 {
         let mut sum = 0.;

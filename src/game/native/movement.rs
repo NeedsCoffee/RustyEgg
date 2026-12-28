@@ -184,6 +184,7 @@ fn stop_at_wall(g: &mut Game) {
         g.cycles += 9;
     }
 }
+
 /// Resolve ladder travel and exits at platform intersections.
 fn climb(g: &mut Game) {
     g.cycles += 13;
@@ -293,7 +294,9 @@ fn grab_ladder(g: &mut Game, vertical_input: i8) -> bool {
     true
 }
 
+/// Distance in game pixels from the sprite origin to the foot probe.
 pub(super) const FOOT_OFFSET: u8 = 17;
+// Jumps turn down here, but riding a lift into this height is fatal.
 const CEILING: u8 = 220;
 const LIFT_SPAN: u8 = 10;
 /// Distinguish jump and fall landing probes.
@@ -368,6 +371,7 @@ fn over_lift(g: &mut Game, action: Action) -> bool {
     g.cycles += 7 + u64::from(over != (action == Action::Jump));
     over
 }
+
 /// Try both lift heights in order and compensate for the platform moving this frame.
 fn board_lift(g: &mut Game) -> bool {
     g.cycles += 5;
@@ -416,6 +420,7 @@ fn board_lift(g: &mut Game) -> bool {
     }
     false
 }
+
 /// Use age-based vertical speed, then resolve ladder, landing, lift and wall bounce.
 fn jump(g: &mut Game) {
     g.state.motion.dx = g.state.motion.drift;
@@ -453,6 +458,7 @@ fn jump(g: &mut Game) {
         g.cycles += 1;
     }
 }
+
 /// Retain initial drift briefly before accelerating straight down.
 fn fall(g: &mut Game) {
     g.state.motion.age = g.state.motion.age.wrapping_add(1);
@@ -469,6 +475,7 @@ fn fall(g: &mut Game) {
     }
     land(g, Landing::Fall);
 }
+
 /// Keep rising on the step that leaves a lift and mark ceiling contact fatal.
 fn ride(g: &mut Game) {
     if !over_lift(g, Action::Ride) {

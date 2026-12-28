@@ -134,6 +134,7 @@ pub(super) fn show_bindings(g: &mut Game) {
     );
     g.cycles += 117;
 }
+
 /// Advance one scanline including the extra band-crossing cost.
 const fn next_row(g: &mut Game, offset: usize) -> usize {
     let (next, band_end) = crate::game::mode2::next_row(offset);
@@ -192,6 +193,7 @@ pub(super) fn draw_caption(g: &mut Game, caption: Caption) {
     }
     traced!(call, print_string(g, caption));
 }
+
 /// Substitute palette or row parameters without allocating a modified caption.
 fn print_string(g: &mut Game, caption: Caption) {
     let (bytes, extra) = caption.content();

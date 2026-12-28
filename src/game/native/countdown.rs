@@ -145,6 +145,7 @@ pub(super) fn advance_clock(g: &mut Game) {
         decrement_bonus(g);
     }
 }
+
 /// Latch exhaustion when the last bonus unit is removed.
 fn decrement_bonus(g: &mut Game) {
     if countdown(g, Counter::Bonus) {

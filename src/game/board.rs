@@ -83,6 +83,7 @@ impl Pickup {
             Self::Grain => SpriteId::GRAIN,
         }
     }
+
     /// Select the XOR ink for this object.
     pub(super) const fn colour(self) -> SpriteColour {
         match self {

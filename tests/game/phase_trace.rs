@@ -2,6 +2,7 @@
 macro_rules! phases {
     ($($phase:ident = $address:literal,)+) => {
         impl Phase {
+            /// Recover the BBC program counter for a comparison boundary.
             pub(super) fn address(self) -> u16 {
                 match self {
                     $(Self::$phase => $address,)+
@@ -11,6 +12,7 @@ macro_rules! phases {
                 }
             }
 
+            /// Keep unmapped addresses available to the interpreter.
             pub(super) fn from_address(address: u16) -> Self {
                 match address {
                     $($address => Self::$phase,)+

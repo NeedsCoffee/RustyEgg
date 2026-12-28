@@ -68,11 +68,13 @@ impl Directory {
         })?;
         Some(Self(terminated_path(dir, "RustyEgg")))
     }
+
     /// Replace the directory terminator with a separator before appending a filename.
     fn path(&self, name: &str) -> Vec<u16> {
         let prefix = self.0.strip_suffix(&[0]).expect("terminated directory");
         terminated_path(prefix.to_vec(), name)
     }
+
     /// Pass complete UTF-8 to the parser, treating absent files as a first launch.
     pub fn load(&self, name: &str, parse: impl FnOnce(&str) -> Option<()>) -> Result<(), ()> {
         let path = self.path(name);
@@ -95,7 +97,6 @@ impl Directory {
                 _ => Err(()),
             };
         }
-        // CreateFileW transferred a valid handle to this scope.
         // SAFETY: The successful open returned a unique handle, now owned solely by file.
         let file = unsafe { OwnedHandle::from_raw_handle(file) };
         let mut bytes = Vec::new();
@@ -123,6 +124,7 @@ impl Directory {
         drop(file);
         parse(std::str::from_utf8(&bytes).map_err(|_| ())?).ok_or(())
     }
+
     /// Write and close a new sibling before replacing the previous record.
     pub fn save(&self, name: &str, text: std::io::Result<String>) -> Result<(), ()> {
         let text = text.map_err(|_| ())?;
