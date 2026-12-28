@@ -25,8 +25,9 @@ or jsbeeb. The minimal build and launch check use Python 3.
 
 ## Standalone builds
 
-Rust draws the opening and synthesises its sound. Cargo calculates the logo
-vertices and emits initialisers for populated BBC memory ranges. The executable
+Rust draws the opening and synthesises its sound. The [build script](../build.rs)
+calculates logo vertices and selects the platform backend. The native
+engine uses [typed assets](../src/game/assets.rs). The executable
 needs no separate files. Only tests read `assets/intro.bin` and `assets/intro.pcm`.
 
 The stable release profile uses size optimisation, link-time optimisation
