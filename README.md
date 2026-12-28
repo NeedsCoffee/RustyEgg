@@ -10,6 +10,8 @@ For offline play, extract the browser ZIP and open `RustyEgg.html` in your brows
 For Windows, Linux or macOS, choose your platform under **Assets** on the release page.
 On Windows, extract the ZIP and run `RustyEgg.exe`.
 
+[Controls and shortcuts](#playing) · [Saved data](#user-data) · [Developer guides](#building-and-testing)
+
 ## The road to RustyEgg 2.0
 
 | Title screen | Level 1 |
@@ -67,7 +69,7 @@ The [production audit](RUST_AUDIT.md) records what we changed and why.
 The [fidelity notes](docs/FIDELITY.md) explain how we checked the game
 against the BBC original and where the comparisons stop.
 
-[Version 2.0.0](https://github.com/NeedsCoffee/RustyEgg/releases/tag/v2.0.0)
+[The latest release](https://github.com/NeedsCoffee/RustyEgg/releases/latest)
 ships in five builds, all sharing the same game engine. There's one for
 Windows, a universal Mac app, Linux desktop and console builds, and an
 offline web edition that fits the whole game into a single HTML file.
@@ -89,6 +91,16 @@ share your saved keys and high scores when run under the same account.
 For a graphical terminal, use the desktop build.
 
 ## Building and testing
+
+The v2.0.1 developer guides follow a key press through to a rendered
+frame and a sound sample.
+
+* [Architecture and entry points](docs/ARCHITECTURE.md)
+* [Gameplay, rules and frame order](docs/GAMEPLAY.md)
+* [Graphics, sprites and presentation](docs/RENDERING.md)
+* [Sound generation and device timing](docs/AUDIO.md)
+* [Run tests and diagnose a mismatch](docs/TESTING.md)
+* [Contribute and release](docs/CONTRIBUTING.md)
 
 * [Build, test and package the game](docs/BUILD.md)
 * [Play on a Linux text console with DRM/KMS](docs/BUILD.md#linux-text-console-drmkms)

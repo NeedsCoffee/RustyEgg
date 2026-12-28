@@ -209,8 +209,9 @@ cargo clippy --locked --release --all-targets -- -D warnings
 
 The second test command prints timing and audio statistics. The tests use
 the recorded data in `tests/fixtures/` and the opening captures in `assets/`.
-The default tests need no window or audio device. The Windows native
-backend also has a window test that requires an interactive desktop.
+The Windows tests exercise real windows for default startup placement
+and native input and resize. Use an interactive desktop for both. See
+[Testing](TESTING.md) for the ignored comparisons and browser replay.
 See [BBC fidelity](FIDELITY.md) for the comparisons and their limits.
 For manual testing, check the opening, Escape skip, Space, S and player
 selection. Resize the window, try movement and jumping, then check that
