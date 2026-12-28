@@ -1,3 +1,5 @@
+//! Opening sequence indexed by completed 50 Hz video fields. Only fields with visible changes require drawing.
+
 use crate::display::color;
 
 pub(crate) mod audio;
@@ -17,31 +19,38 @@ const FIELDS: &[u16] = &[
 pub const FIELD_HZ: u32 = 50;
 pub const LAST_FIELD: u16 = FIELDS[FIELDS.len() - 1];
 
+/// Separate redraw demand from permission to leave the loader.
 pub struct Progress {
     pub changed: bool,
     pub complete: bool,
 }
 
+/// Cursor into the sparse field schedule.
 pub struct Intro {
     next: usize,
 }
 impl Intro {
+    /// Begin before the first visible change.
     pub const fn new() -> Self {
         Self { next: 0 }
     }
+    /// Jump to the final instruction image in tests.
     #[cfg(test)]
     pub fn skip(&mut self, pixels: &mut [u32]) {
         self.display(usize::from(LAST_FIELD), pixels);
     }
+    /// Whether at least one undrawn change is now due.
     pub fn pending(&self, field: usize) -> bool {
         FIELDS
             .get(self.next)
             .is_some_and(|&t| usize::from(t) <= field)
     }
+    /// Advance a test image and return completion.
     #[cfg(test)]
     pub fn display(&mut self, field: usize, pixels: &mut [u32]) -> bool {
         self.advance(field, pixels).complete
     }
+    /// Render the latest due field into the full session buffer, skipping obsolete changes.
     pub fn advance(&mut self, field: usize, pixels: &mut [u32]) -> Progress {
         let changed = self.pending(field);
         if changed {

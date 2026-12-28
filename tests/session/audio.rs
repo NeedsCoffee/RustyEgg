@@ -1,3 +1,5 @@
+//! Check register writes separately from device-rate output so timing and synthesis failures can be distinguished.
+
 use super::*;
 
 #[test]
@@ -79,6 +81,7 @@ fn native_sound_timing() {
 fn independent_replay() {
     check_native(true);
 }
+/// Compare the selected recording at supported test rates against native note scheduling.
 fn check_native(alternate: bool) {
     let prefix = if alternate {
         "tests/fixtures/alternate-"

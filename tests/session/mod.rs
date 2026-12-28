@@ -1,3 +1,5 @@
+//! Session replay shared by presentation checks, the benchmark and browser reference export.
+
 use super::*;
 
 #[test]
@@ -40,6 +42,7 @@ fn mode_two_preserves_every_edge_pixel() {
     }
 }
 
+/// Export sampled frames and mono blocks for the browser parity check.
 #[test]
 #[ignore = "writes a native reference for tools/test-web.mjs"]
 fn web_reference() {
@@ -66,6 +69,7 @@ fn web_reference() {
     assert!(session.game.ticks > 100, "Replay must reach gameplay");
 }
 
+/// Time 1,200 host polls excluding device presentation and mixing.
 #[test]
 #[ignore = "release-mode session benchmark without audio mixing or presentation"]
 fn benchmark_session() {
@@ -81,6 +85,7 @@ fn benchmark_session() {
     }
 }
 
+/// Drive one deterministic 10 ms poll through the loader and into play.
 #[cfg(test)]
 fn replay_poll(session: &mut Session, tick: u64) -> bool {
     let held = |key| match key {
@@ -150,4 +155,23 @@ fn replay_preserves_every_presented_frame() {
             }
         }
     }
+}
+
+#[test]
+fn simultaneous_skip_and_space_requires_a_later_space_poll() {
+    let mut session = Session::new(Game::desktop());
+    let space = |key| key == Key::Space;
+    assert!(session.poll(0, space, |key| key == Key::Escape));
+    let instructions = session.pixels.clone();
+    assert!(!session.poll(10, |_| false, |_| false));
+    assert!(
+        session.pixels == instructions,
+        "skip must leave instructions visible"
+    );
+    assert!(!session.poll(20, space, |_| false));
+    assert!(session.poll(30, |_| false, |_| false));
+    assert!(
+        session.pixels != instructions,
+        "Space must hand off to the game"
+    );
 }

@@ -1,3 +1,5 @@
+//! Shared physical key order and saved names. Host-specific scan codes map to the same BBC matrix values.
+
 use Key::{
     A, B, Backspace, C, Comma, D, Down, E, Enter, Escape, F, F1, F2, F3, F4, F5, F6, F7, F8, F9,
     F10, G, H, I, J, K, Key0, Key1, Key2, Key3, Key4, Key5, Key6, Key7, Key8, Key9, L, Left,
@@ -17,6 +19,7 @@ use std::path::Path;
 // key number and physical Win32 scan code (bit 8 marks extended keys).
 macro_rules! keyboard {
     ($(($key:ident, $code:literal, $scan:literal),)*) => {
+        /// Dense host identifier whose discriminant indexes the key table.
         #[cfg(any(native_windows, linux_console, target_arch = "wasm32"))]
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub enum Key { $($key,)* }
@@ -94,6 +97,7 @@ keyboard! {
 }
 
 // The browser and saved key files use the same stable names and scan order.
+/// Enumerate host keys, BBC codes and stable configuration names together.
 pub fn named_keys() -> impl Iterator<Item = (Key, u8, &'static str)> {
     KEYS.iter()
         .zip(NAMES.split_terminator('\0'))
@@ -102,6 +106,7 @@ pub fn named_keys() -> impl Iterator<Item = (Key, u8, &'static str)> {
 
 use rustyegg::game::Control;
 
+/// Validate five distinct bindings and reject the reserved pause key.
 pub fn parse(text: &str) -> Option<[u8; 5]> {
     let mut lines = text.lines();
     if lines.next()? != "[Keys]" {
@@ -123,6 +128,7 @@ pub fn parse(text: &str) -> Option<[u8; 5]> {
     Some([right, left, down, up, jump])
 }
 
+/// Stage a valid file for boot, leaving absent files at defaults.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     let Some(text) = crate::storage::read_optional(path)? else {
@@ -132,6 +138,7 @@ pub fn load(path: &Path, game: &mut Game) -> io::Result<()> {
     Ok(())
 }
 
+/// Translate polling-order codes to named configuration lines.
 pub fn encode(keys: [u8; 5]) -> io::Result<String> {
     let mut text = String::from("[Keys]\n");
     for (action, code) in Control::POLL.into_iter().zip(keys) {
@@ -146,6 +153,7 @@ pub fn encode(keys: [u8; 5]) -> io::Result<String> {
     Ok(text)
 }
 
+/// Encode bindings before replacing the per-user file.
 #[cfg(not(any(native_windows, target_arch = "wasm32")))]
 pub fn save(path: &Path, keys: [u8; 5]) -> io::Result<()> {
     crate::storage::save(path, encode(keys)?)
@@ -178,6 +186,7 @@ fn saved_keys_survive_restart() {
     }
 }
 
+/// Held state and accumulated down edges indexed by backend key number.
 #[cfg(any(native_windows, target_arch = "wasm32", linux_console))]
 pub struct KeyState<const COUNT: usize> {
     pub held: [bool; COUNT],
@@ -186,19 +195,23 @@ pub struct KeyState<const COUNT: usize> {
 
 #[cfg(any(native_windows, target_arch = "wasm32", linux_console))]
 impl<const COUNT: usize> KeyState<COUNT> {
+    /// Begin with all keys released.
     pub fn new() -> Self {
         Self {
             held: [false; COUNT],
             pressed: [false; COUNT],
         }
     }
+    /// Latch a rising edge at an in-range index even if released before polling.
     pub fn feed(&mut self, key: usize, down: bool) {
         self.pressed[key] |= down && !self.held[key];
         self.held[key] = down;
     }
+    /// Consume press edges while retaining held state.
     pub fn clear_edges(&mut self) {
         self.pressed.fill(false);
     }
+    /// Discard held keys as well as edges after focus changes.
     #[cfg(target_arch = "wasm32")]
     pub fn reset(&mut self) {
         self.held.fill(false);

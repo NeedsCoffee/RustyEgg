@@ -71,6 +71,7 @@ pub struct Game {
     pacing: SoundPacing,
     cycles: u64,
     presentation: u64,
+    /// Milliseconds to wait after the last host yield.
     pub step_ms: u16,
     first_update: bool,
     irq_delay_ms: u16,
@@ -110,9 +111,12 @@ pub struct Game {
     #[cfg(test)]
     binding_index: u8,
     menu_ticks: u16,
+    /// Held BBC codes in scan priority order.
     pub keys: Vec<u8>,
+    /// Accepted notes waiting for the host to drain.
     pub sounds: Vec<SoundEvent>,
     vdu: mode2::Decoder,
+    /// Submitted name until the pending editor request consumes it.
     pub name: Option<String>,
     initial_scores: Option<HighScores>,
     pending_saves: PendingSaves,
@@ -126,6 +130,7 @@ pub struct Game {
     #[cfg(test)]
     late: Option<(usize, usize)>,
     prompt_wait: u8,
+    /// Arrivals at Input, excluding intermediate waits.
     pub ticks: usize,
 }
 mod actors;
@@ -159,19 +164,26 @@ use state::GameState;
 /// Note with a millisecond offset relative to its generating step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SoundEvent {
+    /// Delay from step start in simulation milliseconds.
     pub offset_ms: u16,
+    /// Parameters accepted by the logical queue.
     pub note: Note,
 }
 
 /// BBC SOUND parameters packed as the low bytes of four words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Note {
+    /// Low two bits select the BBC voice and bit four flushes its queue.
     pub channel: u8,
+    /// One-based movement, death or pickup envelope number.
     pub envelope: u8,
+    /// Divisor-table index for tones or control value for noise.
     pub pitch: u8,
+    /// Length in twentieths of a second.
     pub duration: u8,
 }
 impl Note {
+    /// Interval between MOS sound services in milliseconds.
     pub const SERVICE_MS: u16 = 10;
     // BBC SOUND combines the channel number and queue policy in one byte.
     const CHANNEL_MASK: u8 = 0b11;
@@ -319,6 +331,7 @@ impl Game {
         *self.state.active_lives_mut() = lives;
     }
 
+    /// Replace the working score after checking its decimal representation.
     /// # Panics
     /// Panics if any digit is greater than nine.
     pub fn set_player_score(&mut self, score: Score) {
@@ -358,6 +371,7 @@ impl Game {
             .map(|&slot| self.state.bindings.key(slot))
     }
 
+    /// Read the matrix code at a known polling index.
     /// # Panics
     /// Panics for indices outside the five control slots.
     #[must_use]

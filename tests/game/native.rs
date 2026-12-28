@@ -1,3 +1,5 @@
+//! Routine-level comparisons isolate edge cases that a complete playthrough rarely visits.
+
 use super::*;
 use super::{
     drawing::key_label,
@@ -6,6 +8,7 @@ use super::{
     terrain::tile_index,
 };
 
+/// Run a routine from cloned state until the sentinel return and compare reference effects.
 fn check_routine<T>(game: &Game, entry: u16, routine: fn(&mut Game) -> T) {
     let mut actual = game.clone();
     let mut expected = game.clone();

@@ -35,10 +35,15 @@ pub(super) struct Bindings([u8; 5]);
 /// Movement bit positions and stable configuration keys.
 #[derive(Clone, Copy)]
 pub enum Control {
+    /// Move toward increasing horizontal coordinates.
     Right,
+    /// Move toward decreasing horizontal coordinates.
     Left,
+    /// Descend or catch a ladder.
     Down,
+    /// Ascend or catch a ladder.
     Up,
+    /// Begin a jump from a supported action.
     Jump,
 }
 
@@ -55,6 +60,7 @@ impl Control {
         }
     }
 
+    /// Stable order for the host, configuration and gameplay scans.
     pub const POLL: [Self; 5] = [Self::Right, Self::Left, Self::Down, Self::Up, Self::Jump];
 }
 

@@ -5,10 +5,15 @@ pub(super) const INITIALISE: [u8; 4] = [22, 2, 5, 5];
 pub(super) const CLEAR_GRAPHICS: u8 = 16;
 pub(super) const RESET_WINDOWS: u8 = 26;
 pub(super) const BELL: u8 = 7;
+/// Logical pixels per scanline.
 pub const WIDTH: usize = 160;
+/// Logical scanlines per frame.
 pub const HEIGHT: usize = 256;
+/// Interleaved scanlines per character row.
 pub const BAND_HEIGHT: usize = 8;
+/// Packed bytes in one character row.
 pub const BAND_BYTES: usize = WIDTH / 2 * BAND_HEIGHT;
+/// Total packed bytes before desktop scaling.
 pub const SCREEN_BYTES: usize = WIDTH / 2 * HEIGHT;
 
 /// Locate the eight-byte column containing a pixel pair.

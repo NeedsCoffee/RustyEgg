@@ -6,6 +6,7 @@ use bytemuck::Zeroable;
 #[repr(transparent)]
 #[derive(Default, Debug, Clone, Copy, Zeroable, bytemuck::Pod, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Score {
+    /// Unpacked values 0 through 9, with units last.
     pub digits: [u8; 8],
 }
 
@@ -81,6 +82,8 @@ impl Score {
 #[repr(C)]
 #[derive(Default, Debug, Clone, Copy, Zeroable, bytemuck::Pod, PartialEq, Eq)]
 pub struct Ranking {
+    /// Decimal ranking key, highest first.
     pub score: Score,
+    /// Eight BBC character bytes including trailing spaces.
     pub name: [u8; 8],
 }

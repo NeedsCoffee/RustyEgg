@@ -1,3 +1,5 @@
+//! Expand packed game bytes for presentation. Reuse both the previous image and any compact Windows copy.
+
 use rustyegg::game::{LOGICAL_HEIGHT, LOGICAL_WIDTH};
 pub const WIDTH: usize = LOGICAL_WIDTH * 4;
 pub const HEIGHT: usize = LOGICAL_HEIGHT * 2;
@@ -6,6 +8,7 @@ pub const COMPACT_WIDTH: usize = WIDTH / 2;
 pub const COMPACT_HEIGHT: usize = LOGICAL_HEIGHT;
 
 // Store pixels in the format consumed by each platform.
+/// Expand a three-bit physical colour to native RGB or little-endian browser RGBA.
 pub const fn color(rgb: u32) -> u32 {
     let native = ((rgb & 1) << 16 | (rgb & 2) << 7 | (rgb & 4) >> 2) * 255;
     if cfg!(target_arch = "wasm32") {
@@ -15,11 +18,13 @@ pub const fn color(rgb: u32) -> u32 {
     }
 }
 
+/// Gather alternating bits into a logical palette index.
 const fn decode(byte: usize) -> u32 {
     let logical = (byte & 1) | ((byte >> 1) & 2) | ((byte >> 2) & 4) | ((byte >> 3) & 8);
     color(include_bytes!("../assets/palette.bin")[logical] as u32)
 }
 
+/// Incremental decoder retaining the last packed screen and changed band mask.
 #[derive(Default)]
 pub struct Display {
     pairs: Vec<[u32; 8]>,
@@ -28,6 +33,7 @@ pub struct Display {
     dirty_bands: u32,
 }
 
+/// Borrowed compact image, client width and one dirty bit per eight logical rows.
 #[cfg(windows)]
 pub struct Repaint<'a> {
     pub frame: &'a [u32],
@@ -36,6 +42,7 @@ pub struct Repaint<'a> {
 }
 
 impl Display {
+    /// Offer a partial repaint only for a compatible compact frame.
     #[cfg(windows)]
     pub fn repaint(&self, size: (usize, usize)) -> Option<Repaint<'_>> {
         let frame = self.compact_frame(size)?;
@@ -46,6 +53,7 @@ impl Display {
         })
     }
 
+    /// Allocate the additional Windows image used for verified stretch ratios.
     #[cfg(windows)]
     pub fn desktop() -> Self {
         Self {
@@ -54,6 +62,7 @@ impl Display {
         }
     }
 
+    /// Borrow the compact image only at scales with matching GDI output.
     #[cfg(windows)]
     pub fn compact_frame(&self, (width, height): (usize, usize)) -> Option<&[u32]> {
         // GDI rounds some stretches differently (including 480x384).
@@ -70,11 +79,13 @@ impl Display {
         }
     }
 
+    /// Read the band mask from the last decoded change.
     #[cfg(windows)]
     pub const fn dirty_bands(&self) -> u32 {
         self.dirty_bands
     }
 
+    /// Expand changed bytes into a full persistent pixel buffer and report any change.
     pub fn update(&mut self, screen: &[u8], pixels: &mut [u32]) -> bool {
         use rustyegg::game::{BAND_BYTES, BAND_HEIGHT, SCREEN_BYTES};
         const _: () = assert!(SCREEN_BYTES == BAND_BYTES * u32::BITS as usize);
@@ -138,6 +149,7 @@ impl Display {
 pub(crate) mod tests {
     use super::*;
 
+    /// Decode a fresh frame for independent incremental comparisons.
     pub(crate) fn render(screen: &[u8], pixels: &mut [u32]) {
         let palette = include_bytes!("../assets/palette.bin");
 

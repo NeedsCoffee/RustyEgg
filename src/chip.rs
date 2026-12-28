@@ -1,6 +1,9 @@
+//! Sound-chip register model shared by loader and game. One internal tick represents two microseconds.
+
 use num_traits::ToPrimitive;
 // Counter units are half a divider step, one per 500 kHz sample.
 pub const CLOCK_HZ: u32 = 500_000;
+/// Three tone dividers, a noise register and analogue filter history.
 pub struct Chip {
     periods: [u16; 4],
     attenuation: [u8; 4],
@@ -14,6 +17,7 @@ pub struct Chip {
     previous: f64,
     filtered: f64,
 }
+/// Look up a BBC pitch in the little-endian divisor table.
 pub fn pitch_divider(pitch: u8) -> u16 {
     const TABLE: &[u8; 512] = include_bytes!("../assets/divisors.bin");
     u16::from_le_bytes(TABLE.as_chunks::<2>().0[usize::from(pitch)])
@@ -22,23 +26,29 @@ pub fn pitch_divider(pitch: u8) -> u16 {
 impl Chip {
     pub const CONTINUATION_DELAY: u32 = 25;
 
+    /// Read the programmed divider or noise control for a voice in 0..4.
     pub const fn period(&self, voice: usize) -> u16 {
         self.periods[voice]
     }
+    /// Read four-bit attenuation for a voice in 0..4.
     pub const fn attenuation(&self, voice: usize) -> u8 {
         self.attenuation[voice]
     }
 
+    /// Encode the voice latch and low divider bits.
     pub const fn latch_pitch(voice: usize, divider: u16) -> u8 {
         0x80 | (voice.to_le_bytes()[0] * 32) | (divider.to_le_bytes()[0] & 15)
     }
+    /// Encode the remaining high divider bits.
     pub const fn continue_pitch(divider: u16) -> u8 {
         (divider >> 4).to_le_bytes()[0]
     }
+    /// Encode the voice volume latch and four-bit attenuation.
     pub const fn set_level(voice: usize, level: u8) -> u8 {
         0x90 | (voice.to_le_bytes()[0] * 32) | level
     }
 
+    /// Initialise counters and the attenuation lookup table.
     pub fn new() -> Self {
         let mut levels = [0.; 16];
         let mut gain = 0.25f64;
@@ -60,6 +70,7 @@ impl Chip {
             filtered: 0.,
         }
     }
+    /// Apply a latch or continuation byte using the previously selected register.
     pub fn write(&mut self, value: u8) {
         self.until_edge = 0;
         if value & 128 != 0 {
@@ -79,6 +90,7 @@ impl Chip {
     }
     // Between divider edges the mix is constant. Settle elapsed time on
     // the next edge or register write, before advancing the current sample.
+    /// Settle elapsed divider ticks and update noise feedback at the selected edge.
     fn advance_dividers(&mut self) -> f64 {
         let mut mix = 0f32;
         for i in 0..4 {
@@ -120,6 +132,7 @@ impl Chip {
     }
     // Preserve the exact filter and f32 accumulation order, even when
     // no divider changes during the rest of an output sample.
+    /// Add count filtered ticks to the caller’s running sum in sample order.
     pub fn accumulate(&mut self, mut count: u32, sum: &mut f32) {
         while count > 0 {
             if self.until_edge == 0 {
@@ -138,6 +151,7 @@ impl Chip {
             }
         }
     }
+    /// Advance exactly one internal clock tick.
     pub fn sample(&mut self) -> f32 {
         if self.until_edge == 0 {
             return self.edge_sample();
@@ -146,12 +160,14 @@ impl Chip {
         self.until_edge -= 1;
         self.filter(0.)
     }
+    /// Recompute the instantaneous mix and next edge deadline.
     fn edge_sample(&mut self) -> f32 {
         let mix = self.advance_dividers();
         let delta = mix - self.previous;
         self.previous = mix;
         self.filter(delta)
     }
+    /// Apply the coupling filter while retaining the original rounding order.
     fn filter(&mut self, delta: f64) -> f32 {
         // BBC output coupling capacitor, 10 kOhm and 4.7 uF.
         // Round the product separately before adding the input.
@@ -160,6 +176,7 @@ impl Chip {
         self.filtered.to_f32().unwrap()
     }
     // Free-running dividers at the first sample of the autoboot buffer.
+    /// Restore free-running phases at the start of the loader.
     pub fn loader_start() -> Self {
         let mut chip = Self::new();
         chip.periods = [239, 1009, 1008, 0];
@@ -170,6 +187,7 @@ impl Chip {
         chip
     }
     // Captured register values and free-running timer phases at the first &29DD.
+    /// Restore the captured register and timer state at gameplay entry.
     pub fn gameplay_start() -> Self {
         const STATE: &[u8; 26] = include_bytes!("../assets/chip-state.bin");
         let mut chip = Self::new();
