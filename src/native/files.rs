@@ -1,3 +1,5 @@
+//! UTF-16 Windows save paths. Missing files use defaults while malformed files reach the window title.
+
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
     ptr::{null, null_mut},
@@ -11,8 +13,10 @@ use windows_sys::{
     core::w,
 };
 
+/// Absolute, NUL-terminated per-user directory.
 pub struct Directory(Vec<u16>);
 
+/// Append a child to an unterminated prefix and terminate the result.
 fn terminated_path(mut prefix: Vec<u16>, child: &str) -> Vec<u16> {
     prefix.push(BACKSLASH);
     prefix.extend(child.encode_utf16());
@@ -23,16 +27,19 @@ fn terminated_path(mut prefix: Vec<u16>, child: &str) -> Vec<u16> {
 const BACKSLASH: u16 = b'\\' as u16;
 const SLASH: u16 = b'/' as u16;
 
+/// Environment roots accepted by the native backend.
 enum Variable {
     LocalAppData,
     UserProfile,
 }
 
+/// Read an absolute root without its terminator, rejecting concurrent growth.
 fn variable(variable: Variable) -> Option<Vec<u16>> {
     let name = match variable {
         Variable::LocalAppData => w!("LOCALAPPDATA"),
         Variable::UserProfile => w!("USERPROFILE"),
     };
+    // SAFETY: Static terminated name, then a writable buffer of len UTF-16 units. Reject growth.
     unsafe {
         let len = GetEnvironmentVariableW(name, null_mut(), 0);
         if len == 0 {
@@ -52,6 +59,7 @@ fn variable(variable: Variable) -> Option<Vec<u16>> {
 }
 
 impl Directory {
+    /// Prefer local application data and fall back to the profile directory.
     pub fn user() -> Option<Self> {
         let dir = variable(Variable::LocalAppData).or_else(|| {
             let mut home = variable(Variable::UserProfile)?;
@@ -60,12 +68,15 @@ impl Directory {
         })?;
         Some(Self(terminated_path(dir, "RustyEgg")))
     }
+    /// Replace the directory terminator with a separator before appending a filename.
     fn path(&self, name: &str) -> Vec<u16> {
         let prefix = self.0.strip_suffix(&[0]).expect("terminated directory");
         terminated_path(prefix.to_vec(), name)
     }
+    /// Pass complete UTF-8 to the parser, treating absent files as a first launch.
     pub fn load(&self, name: &str, parse: impl FnOnce(&str) -> Option<()>) -> Result<(), ()> {
         let path = self.path(name);
+        // SAFETY: path includes a terminator and remains live through this synchronous open.
         let file = unsafe {
             CreateFileW(
                 path.as_ptr(),
@@ -78,17 +89,20 @@ impl Directory {
             )
         };
         if file == INVALID_HANDLE_VALUE {
+            // SAFETY: Read the calling thread’s error immediately after CreateFileW fails.
             return match unsafe { GetLastError() } {
                 ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
                 _ => Err(()),
             };
         }
         // CreateFileW transferred a valid handle to this scope.
+        // SAFETY: The successful open returned a unique handle, now owned solely by file.
         let file = unsafe { OwnedHandle::from_raw_handle(file) };
         let mut bytes = Vec::new();
         let mut part = [0; 512];
         loop {
             let mut n = 0;
+            // SAFETY: Synchronous read into part with its exact capacity and a live byte count.
             if unsafe {
                 ReadFile(
                     file.as_raw_handle(),
@@ -109,9 +123,11 @@ impl Directory {
         drop(file);
         parse(std::str::from_utf8(&bytes).map_err(|_| ())?).ok_or(())
     }
+    /// Write and close a new sibling before replacing the previous record.
     pub fn save(&self, name: &str, text: std::io::Result<String>) -> Result<(), ()> {
         let text = text.map_err(|_| ())?;
         let dest = self.path(name);
+        // SAFETY: Directory stores a terminated path. No custom security descriptor is supplied.
         let status = unsafe {
             windows_sys::Win32::UI::Shell::SHCreateDirectoryExW(null_mut(), self.0.as_ptr(), null())
         } as u32;
@@ -122,13 +138,16 @@ impl Directory {
             return Err(());
         }
         // Never truncate an existing file before a successful replacement.
+        // SAFETY: Process ID queries need no handles or output buffers.
         let mut unique = unsafe { GetCurrentProcessId() }.to_string();
         unique.push('-');
         unique.push_str(
+            // SAFETY: The system tick query takes no arguments and returns by value.
             &unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }.to_string(),
         );
         unique.push_str(".tmp");
         let temp = self.path(&unique);
+        // SAFETY: temp is terminated and borrowed only for the duration of CreateFileW.
         let file = unsafe {
             CreateFileW(
                 temp.as_ptr(),
@@ -144,7 +163,9 @@ impl Directory {
             return Err(());
         }
         let mut n = 0;
+        // SAFETY: CREATE_NEW succeeded and no other owner will close this handle.
         let file = unsafe { OwnedHandle::from_raw_handle(file) };
+        // SAFETY: Synchronous write borrows at most text.len() bytes and a separate count.
         let ok = unsafe {
             WriteFile(
                 file.as_raw_handle(),
@@ -155,10 +176,13 @@ impl Directory {
             )
         } != 0
             && n as usize == text.len();
+        // SAFETY: into_raw_handle transfers sole responsibility for closing the handle here.
         if unsafe { CloseHandle(file.into_raw_handle()) } == 0
             || !ok
+            // SAFETY: Both terminated path buffers remain live throughout replacement.
             || unsafe { MoveFileExW(temp.as_ptr(), dest.as_ptr(), MOVEFILE_REPLACE_EXISTING) } == 0
         {
+            // SAFETY: temp still holds the terminated temporary path after a failed save.
             unsafe {
                 DeleteFileW(temp.as_ptr());
             }

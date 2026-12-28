@@ -1,3 +1,5 @@
+//! Single-threaded Win32 presentation. The window procedure shares session state across reentrant paints.
+
 use crate::{
     Key, Session,
     keymap::{KeyState, SCANS},
@@ -20,12 +22,14 @@ const SCAN_BITS: usize = 9;
 const SCAN_COUNT: usize = 1 << SCAN_BITS;
 const VK_F4: usize = 0x73;
 
+/// Stable callback data borrowed through GWLP_USERDATA.
 struct State {
     session: RefCell<Session>,
     down: [Cell<bool>; SCAN_COUNT],
     open: Cell<bool>,
 }
 
+/// Static captions avoid allocating or borrowing transient strings across Win32 calls.
 pub(super) enum Title {
     Game,
     LoadKeys,
@@ -36,6 +40,7 @@ pub(super) enum Title {
     Test,
 }
 impl Title {
+    /// Select a terminated resource for SetWindowTextW.
     fn wide(self) -> PCWSTR {
         match self {
             Self::Game => w!("RustyEgg"),
@@ -49,6 +54,7 @@ impl Title {
     }
 }
 
+/// Owns the HWND and the state referenced by its callback.
 pub struct Window {
     hwnd: HWND,
     state: Rc<State>,
@@ -57,6 +63,7 @@ pub struct Window {
 }
 
 impl Window {
+    /// Register the class and attach session data before showing the window.
     pub(super) fn create(session: Session, title: Title) -> Option<Self> {
         let state = Rc::new(State {
             session: RefCell::new(session),
@@ -64,6 +71,7 @@ impl Window {
             open: Cell::new(true),
         });
         // The state has a stable address until WM_NCDESTROY disconnects it.
+        // SAFETY: Class and title strings are static. Window retains the Rc behind USERDATA.
         unsafe {
             let instance = GetModuleHandleW(null());
             let class = w!("RustyEgg.Native");
@@ -106,23 +114,30 @@ impl Window {
             })
         }
     }
+    /// Borrow exclusively until the caller finishes polling, before message dispatch.
     pub fn session(&self) -> RefMut<'_, Session> {
         self.state.session.borrow_mut()
     }
+    /// Whether WM_NCDESTROY has yet to disconnect this window.
     pub fn opened(&self) -> bool {
         self.state.open.get()
     }
+    /// Report save failures without interrupting the game loop.
     pub(super) fn title(&self, text: Title) {
+        // SAFETY: The title is a static, terminated UTF-16 string copied by Win32.
         unsafe {
             SetWindowTextW(self.hwnd, text.wide());
         }
     }
+    /// Read the latest physical scan state including the extended key bit.
     pub fn down(&self, key: Key) -> bool {
         self.state.down[SCANS[key as usize]].get()
     }
+    /// Read the edge captured before the last message pump.
     pub fn pressed(&self, key: Key) -> bool {
         self.keys.pressed[key as usize]
     }
+    /// Invalidate changed content, snapshot key edges, then dispatch queued messages.
     pub fn present(&mut self, changed: bool) {
         let size = client(self.hwnd);
         let session = self.state.session.borrow();
@@ -133,6 +148,7 @@ impl Window {
                     .repaint(size)
                     .is_some_and(|frame| repaint::bands(self.hwnd, frame));
             if !partial {
+                // SAFETY: A null rectangle requests the entire client area of this window.
                 unsafe {
                     InvalidateRect(self.hwnd, null(), 0);
                 }
@@ -145,6 +161,7 @@ impl Window {
         for (key, &scan) in SCANS.iter().enumerate() {
             self.keys.feed(key, self.state.down[scan].get());
         }
+        // SAFETY: PeekMessage fills msg on success. Dispatch on the owning thread after releasing session.
         unsafe {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -155,8 +172,10 @@ impl Window {
     }
 }
 impl Drop for Window {
+    /// Detach callback state before releasing its final owner.
     fn drop(&mut self) {
         if self.opened() {
+            // SAFETY: Disconnect the borrowed Rc pointer before destruction can re-enter the callback.
             unsafe {
                 SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 DestroyWindow(self.hwnd);
@@ -165,16 +184,21 @@ impl Drop for Window {
     }
 }
 
+/// Return drawable dimensions excluding window decorations.
 fn client(hwnd: HWND) -> (usize, usize) {
     let mut r = RECT::default();
+    // SAFETY: Win32 writes one RECT synchronously into local storage.
     unsafe {
         GetClientRect(hwnd, &mut r);
     }
     (r.right as usize, r.bottom as usize)
 }
 
+/// # Safety
+/// Only dispatch for the registered class with null or live State user data.
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // Only this GUI thread owns the window. Win32 may re-enter during a resize.
+    // SAFETY: Window owns the Rc until disconnection. Nested paints use checked shared borrows.
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
         if let Some(state) = ptr.as_ref() {
@@ -207,6 +231,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     }
 }
 
+/// Fit the 5:4 image inside the client, clearing only exposed borders.
 fn draw(dc: HDC, size: (usize, usize), session: &Session) {
     let (w, h) = (size.0 as i32, size.1 as i32);
     if w == 0 || h == 0 {
@@ -227,6 +252,7 @@ fn draw(dc: HDC, size: (usize, usize), session: &Session) {
     let dw = w.min((h as f32 * 1.25) as i32);
     let dh = h.min((w as f32 / 1.25) as i32);
     // Match the portable Windows backend's explicit RGB channel masks.
+    /// Win32 bitfield header immediately followed by RGB channel masks.
     #[repr(C)]
     struct RgbBitmap {
         header: BITMAPINFOHEADER,
@@ -244,6 +270,7 @@ fn draw(dc: HDC, size: (usize, usize), session: &Session) {
         },
         masks: [0xff0000, 0xff00, 0xff],
     };
+    // SAFETY: The selected frame contains sw * sh u32 pixels. The C header includes all three masks.
     unsafe {
         // Clear only the margins so resizing never blanks the game image.
         let (x, y) = ((w - dw) / 2, (h - dh) / 2);
@@ -285,6 +312,7 @@ mod tests {
         let mut win = Window::create(session, Title::Test).unwrap();
         let hwnd = win.hwnd;
         win.present(true);
+        // SAFETY: The test owns the HWND until close. Messages carry integers and the DC is released first.
         unsafe {
             PostMessageW(hwnd, WM_KEYDOWN, 0x41, 0x1e << 16);
             win.present(false);

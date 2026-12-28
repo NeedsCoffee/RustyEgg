@@ -1,3 +1,5 @@
+//! GDI fast path for stable client sizes. Callers retain the complete frame for resize and expose.
+
 use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, HDC, ReleaseDC, SRCCOPY, StretchDIBits,
 };
@@ -8,6 +10,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 
 // Keep the full compact frame available for expose paints. Only bypass
 // full submission when the client and source dimensions are unchanged.
+/// Return false when a full repaint is cheaper or any band fails.
 pub fn bands(
     hwnd: windows_sys::Win32::Foundation::HWND,
     crate::display::Repaint { frame, width, mask }: crate::display::Repaint<'_>,
@@ -15,6 +18,7 @@ pub fn bands(
     if mask.count_ones() >= 20 {
         return false;
     }
+    // SAFETY: Borrow the window DC on its UI thread and release it with the same HWND.
     unsafe {
         let dc = GetDC(hwnd);
         if dc.is_null() {
@@ -26,6 +30,7 @@ pub fn bands(
     }
 }
 
+/// Coalesce adjacent set bits into (first band, band count) pairs.
 fn band_runs(mut mask: u32) -> impl Iterator<Item = (u32, u32)> {
     std::iter::from_fn(move || {
         if mask == 0 {
@@ -38,6 +43,7 @@ fn band_runs(mut mask: u32) -> impl Iterator<Item = (u32, u32)> {
     })
 }
 
+/// Stretch contiguous eight-row strips from a complete compact frame.
 fn paint(dc: HDC, frame: &[u32], width: usize, mask: u32) -> bool {
     const BAND: usize = crate::display::COMPACT_WIDTH * rustyegg::game::BAND_HEIGHT;
     let Ok(width) = i32::try_from(width) else {
@@ -56,6 +62,7 @@ fn paint(dc: HDC, frame: &[u32], width: usize, mask: u32) -> bool {
         // Eight source rows map to exactly four scale units, even at odd scales.
 
         let rows = &frame[first as usize * BAND..(first + count) as usize * BAND];
+        // SAFETY: The checked slice holds exactly the top-down 32-bit rows described by info.
         let copied = unsafe {
             StretchDIBits(
                 dc,
@@ -93,6 +100,8 @@ fn separate_bands_match_full_gdi_paint() {
         header.biBitCount = 32;
         header.biWidth = width as i32;
         header.biHeight = -(height as i32);
+        // SAFETY: The live 32-bit DIB supplies width * height aligned pixels. Flush GDI before CPU access
+        // and restore the previous selection before deleting the surface.
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             assert!(!dc.is_null());
