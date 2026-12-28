@@ -1,6 +1,9 @@
+//! Per-player progress survives a change of turn. Animation is derived separately from motion.
+
 use super::assets::SpriteId;
 use super::{Score, board::Pickup, state::Facing};
 use bytemuck::Zeroable;
+/// Saved turn plus independent egg and grain flags for one player.
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 pub(super) struct PlayerRecord {
@@ -19,6 +22,7 @@ pub(super) struct PlayerRecord {
     spare: [u8; 16],
 }
 
+/// Score and bonus state copied into active working storage.
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 pub(super) struct Turn {
@@ -31,9 +35,11 @@ pub(super) struct Turn {
 }
 
 impl PlayerRecord {
+    /// Make all objects available at the start of a level.
     pub(super) fn reset_pickups(&mut self) {
         self.pickups = Default::default();
     }
+    /// Read an object flag by its layout index within the pickup kind.
     pub(super) fn collected(&self, kind: Pickup, index: u8) -> bool {
         let flag = self.pickups[kind as usize][usize::from(index)];
         #[cfg(test)]
@@ -45,6 +51,7 @@ impl PlayerRecord {
             flag
         }
     }
+    /// Remember a removed object so rebuilding this level omits it.
     pub(super) fn collect(&mut self, kind: Pickup, index: u8) {
         let flag = &mut self.pickups[kind as usize][usize::from(index)];
         #[cfg(test)]
@@ -58,6 +65,7 @@ impl PlayerRecord {
     }
 }
 
+/// Animation frames grouped by facing and stride.
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 #[repr(u8)]
 pub(super) enum PlayerPose {
@@ -73,6 +81,7 @@ pub(super) enum PlayerPose {
 }
 
 impl PlayerPose {
+    /// Choose stride from the offset within a tile, using rest when stationary.
     pub(super) const fn at(facing: Facing, offset: u8, moving: bool) -> Self {
         use PlayerPose::{
             ClimbStep, ClimbStride, Front, Left, LeftStep, LeftStride, Right, RightStep,
@@ -90,6 +99,7 @@ impl PlayerPose {
         }
     }
 
+    /// Map the pose to its one-based image code.
     pub(super) const fn sprite(self) -> SpriteId {
         match self {
             Self::Right => SpriteId::from_code(6),

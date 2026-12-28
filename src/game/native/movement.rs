@@ -1,3 +1,5 @@
+//! Player motion uses independent pixel and tile coordinates. Movement completes before a pickup can suspend play.
+
 use super::super::ranking::Award;
 use super::Game;
 #[cfg(not(test))]
@@ -16,6 +18,7 @@ use super::{Pickup, Tile};
 
 // Positions and deltas wrap like the BBC's bytes. Cycles drive the frame
 // clock and sound offsets, including branches that cross a page boundary.
+/// Resolve input and action, commit displacement and test the resulting pickup cell.
 pub(super) fn move_player(g: &mut Game) -> Phase {
     let keys = g.state.input;
     (g.state.motion.dx, g.state.motion.dy) = keys.movement();
@@ -44,12 +47,14 @@ pub(super) fn move_player(g: &mut Game) -> Phase {
 
 const TILE_SIZE: u8 = super::Board::TILE_SIZE;
 
+/// Wrapped tile position with crossing count for branch timing.
 struct TilePosition {
     tile: u8,
     offset: u8,
     crossings: u64,
 }
 
+/// Apply a signed delta while preserving wrapped crossing cases.
 const fn shifted_tile(tile: u8, offset: u8, delta: i8) -> TilePosition {
     const HALF_RANGE: u8 = 128;
     const AFTER_WRAP: u8 = super::Board::AFTER_WRAP;
@@ -68,6 +73,7 @@ const fn shifted_tile(tile: u8, offset: u8, delta: i8) -> TilePosition {
     }
 }
 
+/// Change facing only when horizontal motion supplies a direction.
 fn face_travel(g: &mut Game) {
     if g.state.motion.dx != 0 {
         g.state.face(if g.state.motion.dx < 0 {
@@ -81,6 +87,7 @@ fn face_travel(g: &mut Game) {
     }
 }
 
+/// Probe the player column at a relative tile height.
 fn player_tile(g: &mut Game, dy: i8) -> Tile {
     #[cfg(test)]
     let call = g.trace_site;
@@ -95,10 +102,12 @@ fn player_tile(g: &mut Game, dy: i8) -> Tile {
     )
 }
 
+/// Choose the ladder probe below the feet or above the body.
 const fn ladder_offset(down: bool) -> i8 {
     if down { -1 } else { 2 }
 }
 
+/// Prioritise aligned ladders, then resolve walls and unsupported edges.
 fn walk(g: &mut Game) {
     g.cycles += 5;
     let ladder = if g.state.motion.dy == 0 {
@@ -164,6 +173,7 @@ fn walk(g: &mut Game) {
     face_travel(g);
 }
 
+/// Cancel horizontal motion when the side probe blocks it.
 fn stop_at_wall(g: &mut Game) {
     #[cfg(test)]
     let call = g.trace_site;
@@ -174,6 +184,7 @@ fn stop_at_wall(g: &mut Game) {
         g.cycles += 9;
     }
 }
+/// Resolve ladder travel and exits at platform intersections.
 fn climb(g: &mut Game) {
     g.cycles += 13;
     if g.state.motion.dx == 0 {
@@ -217,6 +228,7 @@ fn climb(g: &mut Game) {
     }
 }
 
+/// Attempt to catch a ladder during a jump using the original vertical input.
 fn grab_ladder(g: &mut Game, vertical_input: i8) -> bool {
     g.cycles += 12;
     if g.state
@@ -284,12 +296,14 @@ fn grab_ladder(g: &mut Game, vertical_input: i8) -> bool {
 pub(super) const FOOT_OFFSET: u8 = 17;
 const CEILING: u8 = 220;
 const LIFT_SPAN: u8 = 10;
+/// Distinguish jump and fall landing probes.
 #[derive(PartialEq, Clone, Copy)]
 enum Landing {
     Jump,
     Fall,
 }
 
+/// Test the crossed surface and align the player on contact.
 fn land(g: &mut Game, from: Landing) {
     let jumping = from == Landing::Jump;
     let h = g
@@ -342,6 +356,7 @@ fn land(g: &mut Game, from: Landing) {
     }
 }
 
+/// Check horizontal overlap with the lift span and charge the action-specific branch.
 fn over_lift(g: &mut Game, action: Action) -> bool {
     let left = g.state.lift.x.wrapping_sub(1);
     g.cycles += 12;
@@ -353,6 +368,7 @@ fn over_lift(g: &mut Game, action: Action) -> bool {
     g.cycles += 7 + u64::from(over != (action == Action::Jump));
     over
 }
+/// Try both lift heights in order and compensate for the platform moving this frame.
 fn board_lift(g: &mut Game) -> bool {
     g.cycles += 5;
     if !g.state.has_lift() {
@@ -400,6 +416,7 @@ fn board_lift(g: &mut Game) -> bool {
     }
     false
 }
+/// Use age-based vertical speed, then resolve ladder, landing, lift and wall bounce.
 fn jump(g: &mut Game) {
     g.state.motion.dx = g.state.motion.drift;
     let vertical_input = g.state.motion.dy;
@@ -436,6 +453,7 @@ fn jump(g: &mut Game) {
         g.cycles += 1;
     }
 }
+/// Retain initial drift briefly before accelerating straight down.
 fn fall(g: &mut Game) {
     g.state.motion.age = g.state.motion.age.wrapping_add(1);
     g.cycles += 15;
@@ -451,6 +469,7 @@ fn fall(g: &mut Game) {
     }
     land(g, Landing::Fall);
 }
+/// Keep rising on the step that leaves a lift and mark ceiling contact fatal.
 fn ride(g: &mut Game) {
     if !over_lift(g, Action::Ride) {
         g.state.motion.age = 0;
@@ -471,7 +490,9 @@ fn ride(g: &mut Game) {
 }
 
 impl super::super::state::PlayerMotion {
+    /// Advance both coordinate representations and return the combined timing cost.
     const fn advance(&mut self) -> u64 {
+        /// Update one wrapped pixel and its tile and offset together.
         const fn advance_axis(pixel: &mut u8, tile: &mut u8, offset: &mut u8, delta: i8) -> u64 {
             *pixel = pixel.wrapping_add_signed(delta);
             let next = shifted_tile(*tile, *offset, delta);
@@ -497,6 +518,7 @@ impl super::super::state::PlayerMotion {
     }
 }
 
+/// XOR the old pose away, move and draw the new stride.
 fn advance_player(g: &mut Game) {
     snapshot!(g, a = g.state.player_sprite().code());
     traced!(sites::ADVANCE_PLAYER_TO_DRAW_PLAYER, draw_player(g));
@@ -525,6 +547,7 @@ fn advance_player(g: &mut Game) {
     traced!(sites::ADVANCE_AXIS_TO_DRAW_PLAYER, draw_player(g));
 }
 
+/// Count an egg before requesting sound, leaving the item in place until admission.
 fn check_pickup(g: &mut Game) -> Phase {
     snapshot!(g, a = g.state.motion.offset_y);
     let (x, y) = g.state.pickup_position();
@@ -563,6 +586,7 @@ fn check_pickup(g: &mut Game) -> Phase {
     )
 }
 
+/// Resume after sound admission to record removal, erase the item and award points.
 pub(super) fn collect(g: &mut Game) -> Phase {
     let (x, y) = g.state.pickup_position();
     let Tile::Item(kind, index) = g.state.board.tile(x, y) else {

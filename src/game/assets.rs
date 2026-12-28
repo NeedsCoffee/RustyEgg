@@ -1,4 +1,7 @@
+//! Static layout, sprite and caption data. Source addresses support comparison builds only where required.
+
 //! Game assets in draw order. Surcharges preserve the reference animation timing.
+/// Terrain spans, object locations and hen starts for one of eight boards.
 pub(super) struct Layout {
     pub platforms: &'static [[u8; 3]],
     pub ladders: &'static [[u8; 3]],
@@ -13,6 +16,7 @@ pub(super) struct Layout {
 }
 #[cfg(test)]
 impl Layout {
+    /// Repack typed layout data for bytewise verification.
     pub fn original_bytes(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.platforms.len() as u8,
@@ -514,6 +518,7 @@ pub(super) static LAYOUTS: [Layout; LAYOUT_COUNT as usize] = [
         address: 4210,
     },
 ];
+/// Monochrome rows with a byte stride.
 pub(super) struct Sprite {
     pub rows: &'static [u8],
     pub stride: usize,
@@ -523,6 +528,7 @@ pub(super) struct Sprite {
 }
 // The BBC source pointer advances after the last byte too. Crossing a
 // page costs four cycles even when the sprite ends exactly at the boundary.
+/// Pair static image data with its row width and reference address.
 const fn sprite(address: u16, stride: usize, rows: &'static [u8]) -> Sprite {
     let end = address as usize % 256 + rows.len();
     Sprite {
@@ -876,6 +882,7 @@ pub(super) static SPRITES: [Sprite; 54] = [
         ],
     ),
 ];
+/// VDU strings including parameterised ranking rows and palette entries.
 #[derive(Clone, Copy)]
 pub(super) enum Caption {
     Up,
@@ -912,42 +919,44 @@ pub(super) enum Caption {
     UpArrow,
 }
 impl Caption {
+    /// Return command bytes and their additional timing cost.
     pub const fn content(self) -> (&'static [u8], u64) {
         match self {
-Self::Up=>(b"\x19\x04\xc4\x00\xbc\x02Up .. ",0),
-Self::Down=>(b"\x19\x04@\x00l\x02Down .. ",0),
-Self::Left=>(b"\x19\x04@\x00\x1c\x02Left .. ",7),
-Self::Right=>(b"\x19\x04\x00\x00\xcc\x01Right .. ",0),
-Self::Jump=>(b"\x19\x04@\x00|\x01Jump .. ",0),
-Self::Shift=>(b"Shift",0),
-Self::Control=>(b"Control",0),
-Self::Keys=>(b"\x19\x04\x00\x02 \x03\x12\x00\x04KEYS\x12\x00\x08",9),
-Self::Selection=>(b"\x10\x12\x00\x04\x19\x04\xe0\x01\xb6\x03K E Y\x19\x04`\x00R\x03S E L E C T I O N\x12\x00\x02",0),
-Self::Pause=>(b"\x12\x00\x02\x19\x04@\x00\x18\x01Hold .. 'H'\x19\x04\x00\x00\xc8\x00Abort .. Escape +'H'",0),
-Self::Scores=>(b"\x12\x00\x01\x19\x04 \x01 \x03HIGH SCORES\x12\x00\x03",0),
-Self::ScoreLine(_)=>(b"\x19\x04 \x00\x00\x00",0),
-Self::NameLine(_)=>(b"\x12\x00\x01\x19\x04\xa0\x02\x00\x00>",0),
-Self::EnterName=>(b"\x18\x00\x00\x00\x00\xff\x04|\x03\x10\x1a\x12\x00\x01\x19\x04\xa0\x00\xa0\x00ENTER YOUR NAME\x19\x04\x80\x01d\x00\x12\x00\x02Player ",0),
-Self::GetReady=>(b"\x10\x19\x04`\x01\xf4\x01\x12\x00\x04Get Ready\x12\x00\x08",0),
-Self::GameOver=>(b"\x18\x00\x01P\x01\x00\x04\x14\x02\x10\x1a\x19\x04`\x01\xf4\x01\x12\x00\x08GAME OVER",0),
-Self::Player=>(b"\x19\x04\x80\x01\x90\x01Player ",0),
-Self::Palette(_)=>(b"\x13\x00\x00\x00\x00\x00",0),
-Self::PlayerCount=>(b"\x10\x19\x04 \x00\xf4\x01How many players? ",0),
-Self::Instructions=>(b"\x19\x04\x80\x00d\x00\x12\x00\x04Press \x12\x00\x08S \x12\x00\x04to start\x19\x04\x80\x002\x00\x12\x00\x08K \x12\x00\x04to change keys",0),
-Self::Tab=>(b"Tab",0),
-Self::CapsLock=>(b"Caps Lock",0),
-Self::ShiftLock=>(b"Shift Lock",0),
-Self::Escape=>(b"Escape",0),
-Self::Space=>(b"Space",0),
-Self::Delete=>(b"Delete",0),
-Self::Return=>(b"Return",0),
-Self::Copy=>(b"Copy",0),
-Self::LeftArrow=>(b"Left Arrow",0),
-Self::RightArrow=>(b"Right Arrow",0),
-Self::DownArrow=>(b"Down Arrow",0),
-Self::UpArrow=>(b"Up Arrow",0),
+            Self::Up => (b"\x19\x04\xc4\x00\xbc\x02Up .. ", 0),
+            Self::Down => (b"\x19\x04@\x00l\x02Down .. ", 0),
+            Self::Left => (b"\x19\x04@\x00\x1c\x02Left .. ", 7),
+            Self::Right => (b"\x19\x04\x00\x00\xcc\x01Right .. ", 0),
+            Self::Jump => (b"\x19\x04@\x00|\x01Jump .. ", 0),
+            Self::Shift => (b"Shift", 0),
+            Self::Control => (b"Control", 0),
+            Self::Keys => (b"\x19\x04\x00\x02 \x03\x12\x00\x04KEYS\x12\x00\x08", 9),
+            Self::Selection => (b"\x10\x12\x00\x04\x19\x04\xe0\x01\xb6\x03K E Y\x19\x04`\x00R\x03S E L E C T I O N\x12\x00\x02", 0),
+            Self::Pause => (b"\x12\x00\x02\x19\x04@\x00\x18\x01Hold .. 'H'\x19\x04\x00\x00\xc8\x00Abort .. Escape +'H'", 0),
+            Self::Scores => (b"\x12\x00\x01\x19\x04 \x01 \x03HIGH SCORES\x12\x00\x03", 0),
+            Self::ScoreLine(_) => (b"\x19\x04 \x00\x00\x00", 0),
+            Self::NameLine(_) => (b"\x12\x00\x01\x19\x04\xa0\x02\x00\x00>", 0),
+            Self::EnterName => (b"\x18\x00\x00\x00\x00\xff\x04|\x03\x10\x1a\x12\x00\x01\x19\x04\xa0\x00\xa0\x00ENTER YOUR NAME\x19\x04\x80\x01d\x00\x12\x00\x02Player ", 0),
+            Self::GetReady => (b"\x10\x19\x04`\x01\xf4\x01\x12\x00\x04Get Ready\x12\x00\x08", 0),
+            Self::GameOver => (b"\x18\x00\x01P\x01\x00\x04\x14\x02\x10\x1a\x19\x04`\x01\xf4\x01\x12\x00\x08GAME OVER", 0),
+            Self::Player => (b"\x19\x04\x80\x01\x90\x01Player ", 0),
+            Self::Palette(_) => (b"\x13\x00\x00\x00\x00\x00", 0),
+            Self::PlayerCount => (b"\x10\x19\x04 \x00\xf4\x01How many players? ", 0),
+            Self::Instructions => (b"\x19\x04\x80\x00d\x00\x12\x00\x04Press \x12\x00\x08S \x12\x00\x04to start\x19\x04\x80\x002\x00\x12\x00\x08K \x12\x00\x04to change keys", 0),
+            Self::Tab => (b"Tab", 0),
+            Self::CapsLock => (b"Caps Lock", 0),
+            Self::ShiftLock => (b"Shift Lock", 0),
+            Self::Escape => (b"Escape", 0),
+            Self::Space => (b"Space", 0),
+            Self::Delete => (b"Delete", 0),
+            Self::Return => (b"Return", 0),
+            Self::Copy => (b"Copy", 0),
+            Self::LeftArrow => (b"Left Arrow", 0),
+            Self::RightArrow => (b"Right Arrow", 0),
+            Self::DownArrow => (b"Down Arrow", 0),
+            Self::UpArrow => (b"Up Arrow", 0),
 }
     }
+    /// Recover the original caption address for tracing.
     #[cfg(test)]
     pub fn address(self) -> u16 {
         match self {
@@ -1006,6 +1015,7 @@ pub(super) const DEATH_NOTES: [[u8; 2]; 16] = [
     [53, 1],
 ];
 
+/// One-based index into the sprite catalogue.
 #[derive(Clone, Copy)]
 pub(super) struct SpriteId(u8);
 
@@ -1029,19 +1039,24 @@ impl SpriteId {
         Self(54),
         Self(54),
     ];
+    /// Select the cage image for the release state.
     pub(super) const fn cage(released: bool) -> Self {
         if released { Self(20) } else { Self(19) }
     }
+    /// Select a decimal HUD glyph.
     pub(super) const fn digit(value: u8) -> Self {
         Self(value.wrapping_add(31))
     }
+    /// Wrap an existing game image code.
     pub(super) const fn from_code(code: u8) -> Self {
         Self(code)
     }
+    /// Recover the original image number.
     #[cfg(test)]
     pub(super) const fn code(self) -> u8 {
         self.0
     }
+    /// Resolve a valid nonzero sprite code or panic on invalid data.
     pub(super) fn image(self) -> &'static Sprite {
         &SPRITES[usize::from(self.0) - 1]
     }

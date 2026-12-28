@@ -1,3 +1,5 @@
+//! Round lifecycle and turn rotation. Active progress must be saved before another player is loaded.
+
 use super::super::state::GameState;
 use super::Action;
 use super::Caption;
@@ -18,6 +20,7 @@ use super::stages::{draw_level, draw_life};
 use super::trace_sites as sites;
 use crate::game::state::SpriteColour;
 
+/// Draw the ready message and current player number.
 pub(super) fn announce_player(g: &mut Game) -> Phase {
     at_site!(
         g,
@@ -38,10 +41,12 @@ pub(super) fn announce_player(g: &mut Game) -> Phase {
     Ready
 }
 
+/// Pause before building the board.
 pub(super) fn ready(g: &mut Game) -> Phase {
     wait(g, 20, StartLevel)
 }
 
+/// Reset transient state, rebuild the layout and remember the play destination.
 pub(super) fn start_level(g: &mut Game) -> Phase {
     traced!(sites::START_LEVEL_TO_RESET_STATE, reset_state(g));
     traced!(sites::START_LEVEL_TO_DRAW_LEVEL, draw_level(g));
@@ -53,11 +58,13 @@ pub(super) fn start_level(g: &mut Game) -> Phase {
     Spawn
 }
 
+/// Cross the keyboard barrier before resuming the requested phase.
 pub(super) fn clear_escape(g: &mut Game, next: Phase) -> Phase {
     snapshot!(g, a = g.nz(124));
     await_host(g, super::Request::KeyboardBarrier, next, 8)
 }
 
+/// Advance the wrapping level and reset only level-specific progress.
 pub(super) fn next_level(g: &mut Game) -> Phase {
     g.state.level = g.state.level_number();
     traced!(sites::NEXT_LEVEL_TO_SAVE_PLAYER, save_player(g));
@@ -67,6 +74,7 @@ pub(super) fn next_level(g: &mut Game) -> Phase {
     StartLevel
 }
 
+/// Save the current turn before submitting death sounds.
 pub(super) fn begin_death(g: &mut Game) -> Phase {
     traced!(sites::BEGIN_DEATH_TO_SAVE_PLAYER, save_player(g));
     snapshot!(g, x = 176, y = 47);
@@ -76,6 +84,7 @@ pub(super) fn begin_death(g: &mut Game) -> Phase {
     DeathSound
 }
 
+/// Debit one life and either rotate or show game over.
 pub(super) fn lose_life(g: &mut Game) -> Phase {
     let lives = g.state.active_lives_mut();
     *lives = lives.wrapping_sub(1);
@@ -102,10 +111,12 @@ pub(super) fn lose_life(g: &mut Game) -> Phase {
     wait(g, 10, ClearGameOver)
 }
 
+/// Leave rankings visible before retiring the player.
 pub(super) fn show_ranking(g: &mut Game) -> Phase {
     wait(g, 5, RetirePlayer)
 }
 
+/// Return to attract mode only after every player has finished.
 pub(super) fn retire_player(g: &mut Game) -> Phase {
     g.state.active_players -= 1;
     if g.state.active_players == 0 {
@@ -117,6 +128,7 @@ pub(super) fn retire_player(g: &mut Game) -> Phase {
     }
 }
 
+/// Inspect one slot per transition, skipping absent and eliminated players.
 pub(super) fn next_player(g: &mut Game) -> Phase {
     use super::timing::TurnSlot;
     // Inactive slots still consume a turn in the rotation.
@@ -135,6 +147,7 @@ pub(super) fn next_player(g: &mut Game) -> Phase {
     AnnouncePlayer
 }
 
+/// Set the starting pose and resume the saved play or demo continuation.
 pub(super) fn place_player(g: &mut Game) -> Phase {
     g.state.motion.place_at_spawn();
     g.state.set_pose(super::PlayerPose::Right);
@@ -148,6 +161,7 @@ pub(super) fn place_player(g: &mut Game) -> Phase {
     g.transition(next.resume(), 59)
 }
 
+/// Start lift and birds according to difficulty before placing the player.
 pub(super) fn spawn(g: &mut Game) -> Phase {
     if g.state.has_lift() {
         g.state.lift.reset();
@@ -209,6 +223,7 @@ pub(super) fn spawn(g: &mut Game) -> Phase {
 
 // Each player keeps a score, bonus and list of collected objects between turns.
 
+/// Reset item flags and seed the new level bonus without clearing score.
 pub(super) fn init_player(g: &mut Game) {
     let bonus = g.state.level_number();
     let record = g.state.active_record_mut();
@@ -221,6 +236,7 @@ pub(super) fn init_player(g: &mut Game) {
     snapshot!(g, x = (g.state.player << 6) + 16, y = 0, a = g.nz(0));
 }
 
+/// Restore working state and charge slot-dependent addressing.
 pub(super) fn load_player(g: &mut Game) {
     let player = g.state.player;
     g.state.load_turn();
@@ -236,6 +252,7 @@ pub(super) fn load_player(g: &mut Game) {
     }
 }
 
+/// Snapshot active progress into the current record.
 pub(super) fn save_player(g: &mut Game) {
     g.state.save_turn();
     g.cycles += 240;
@@ -249,6 +266,7 @@ pub(super) fn save_player(g: &mut Game) {
     }
 }
 
+/// Split level into layout and difficulty, then reset scheduling, death and random state.
 pub(super) fn reset_state(g: &mut Game) {
     let difficulty = g.state.level / super::LAYOUT_COUNT;
     g.state.layout = g.state.level % super::LAYOUT_COUNT;

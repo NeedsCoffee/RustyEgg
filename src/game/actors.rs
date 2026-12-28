@@ -1,6 +1,9 @@
+//! Actor data and the eight-slot update schedule. Native actor routines apply terrain and timing rules.
+
 use super::assets::SpriteId;
 use bytemuck::Zeroable;
 
+/// Duck orientation and alternating wing frame.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
 #[repr(u8)]
 pub(super) enum DuckPose {
@@ -12,10 +15,12 @@ pub(super) enum DuckPose {
 }
 
 impl DuckPose {
+    /// Read orientation independently of wing phase.
     pub(super) const fn faces_right(self) -> bool {
         matches!(self, Self::Right | Self::RightFlap)
     }
 
+    /// Alternate wings while adopting the requested direction.
     pub(super) const fn flap(self, right: bool) -> Self {
         match (right, self) {
             (true, Self::Right | Self::Left) => Self::RightFlap,
@@ -25,6 +30,7 @@ impl DuckPose {
         }
     }
 
+    /// Select the matching duck image.
     pub(super) const fn sprite(self) -> SpriteId {
         match self {
             Self::Right => SpriteId::from_code(15),
@@ -35,6 +41,7 @@ impl DuckPose {
     }
 }
 
+/// Byte coordinates and signed velocity for the caged or pursuing bird.
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
 pub(super) struct Duck {
@@ -53,6 +60,7 @@ pub(super) struct Duck {
 }
 
 impl Duck {
+    /// Reset movement while preserving this difficulty’s release flag.
     pub(super) fn spawn(&mut self) {
         *self = Self {
             x: 4,
@@ -62,6 +70,7 @@ impl Duck {
         };
     }
 
+    /// Set whether pursuit and contact are active.
     pub(super) const fn set_released(&mut self, released: bool) {
         #[cfg(test)]
         {
@@ -73,6 +82,7 @@ impl Duck {
         }
     }
 
+    /// Read the release flag in either state representation.
     pub(super) const fn released(self) -> bool {
         #[cfg(test)]
         {
@@ -84,6 +94,7 @@ impl Duck {
         }
     }
 
+    /// Decode the current wing frame.
     pub(super) const fn pose(self) -> DuckPose {
         #[cfg(test)]
         {
@@ -96,6 +107,7 @@ impl Duck {
         }
     }
 
+    /// Apply signed velocity with byte wrap and alternate wings.
     pub(super) const fn advance(&mut self, right: bool) {
         self.x = self.x.wrapping_add_signed(self.dx);
         self.y = self.y.wrapping_add_signed(self.dy);
@@ -111,6 +123,7 @@ impl Duck {
     }
 }
 
+/// Two platforms sharing one horizontal coordinate and alternating turns.
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, PartialEq, Eq, Zeroable)]
 pub(super) struct Lift {
@@ -123,11 +136,13 @@ pub(super) struct Lift {
 }
 
 impl Lift {
+    /// Restore both initial heights and select the first platform.
     pub(super) fn reset(&mut self) {
         self.y = [8, 90];
         self.second = Default::default();
     }
 
+    /// Index of the platform due to move.
     pub(super) fn moving_slot(self) -> usize {
         #[cfg(test)]
         {
@@ -139,12 +154,14 @@ impl Lift {
         }
     }
 
+    /// Return the proposed height and whether it wrapped from 224 to six.
     pub(super) fn next_height(self) -> (u8, bool) {
         let height = self.y[self.moving_slot()].wrapping_add(2);
         let reset = height == 224;
         (if reset { 6 } else { height }, reset)
     }
 
+    /// Commit a height and hand the next turn to the other platform.
     pub(super) fn advance(&mut self, height: u8) {
         self.y[self.moving_slot()] = height;
         self.second = !self.second;
@@ -152,6 +169,7 @@ impl Lift {
 }
 
 // Direction bits are also used to sample a legal move from the random byte.
+/// Single-bit path choices with zero reserved for idle.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
 #[repr(u8)]
 pub(super) enum Direction {
@@ -164,6 +182,7 @@ pub(super) enum Direction {
 }
 
 impl Direction {
+    /// Decode a direction bit for the movement decision.
     pub(super) const fn from_bit(bit: u8) -> Option<Self> {
         match bit {
             1 => Some(Self::Left),
@@ -174,10 +193,12 @@ impl Direction {
         }
     }
 
+    /// Whether the chosen route runs along a platform.
     pub(super) const fn horizontal(self) -> bool {
         matches!(self, Self::Left | Self::Right)
     }
 
+    /// Return the reverse route for filtering at junctions.
     pub(super) const fn opposite(self) -> Self {
         match self {
             Self::Left => Self::Right,
@@ -189,6 +210,7 @@ impl Direction {
     }
 }
 
+/// Hen position in pixels and cells plus its current animation.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
 pub(super) struct Hen {
     pub(super) x: u8,
@@ -200,6 +222,7 @@ pub(super) struct Hen {
     pub(super) direction: Direction,
 }
 
+/// State of a two-part step or a grain-pecking sequence.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
 #[repr(u8)]
 pub(super) enum HenPhase {
@@ -212,11 +235,13 @@ pub(super) enum HenPhase {
     RaiseHead,
 }
 impl HenPhase {
+    /// Encode the phase for comparison memory.
     #[cfg(test)]
     pub(super) const fn byte(self) -> u8 {
         [0, 1, 2, 4, 8, 16][self as usize]
     }
 
+    /// Advance the movement or feeding sequence.
     pub(super) const fn next(self) -> Self {
         match self {
             Self::Choose => Self::HalfStep,
@@ -227,6 +252,7 @@ impl HenPhase {
         }
     }
 
+    /// Decode the reference phase byte.
     #[cfg(test)]
     pub(super) fn from_byte(value: u8) -> Self {
         match value {
@@ -241,6 +267,7 @@ impl HenPhase {
     }
 }
 
+/// Walking and feeding frames indexed by direction.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
 #[repr(u8)]
 pub(super) enum HenPose {
@@ -272,6 +299,7 @@ impl HenPose {
         Self::PeckLeft,
     ];
 
+    /// Select the matching hen image.
     pub(super) const fn sprite(self) -> SpriteId {
         match self {
             Self::Right => SpriteId::from_code(21),
@@ -287,12 +315,14 @@ impl HenPose {
         }
     }
 
+    /// Whether the sprite origin must shift left for pecking.
     pub(super) const fn extends_left(self) -> bool {
         matches!(self, Self::HeadDownLeft | Self::PeckLeft)
     }
 }
 
 impl Hen {
+    /// Advance movement and animation together.
     pub(super) fn step(&mut self) {
         use HenPose::{Climb, ClimbStep, Left, Right, StepLeft, StepRight};
         let (pixel, tile, step, standing, walking) = match self.direction {
@@ -311,6 +341,7 @@ impl Hen {
         self.phase = self.phase.next();
     }
 
+    /// Animate feeding without walking into the grain cell.
     pub(super) const fn peck(&mut self) {
         use HenPose::{HeadDownLeft, HeadDownRight, Left, PeckLeft, PeckRight, Right};
         self.phase = self.phase.next();
@@ -325,6 +356,7 @@ impl Hen {
     }
 }
 
+/// Eight-slot clock with a separate descending hen cursor.
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Default, Clone, Copy, Zeroable, PartialEq, Eq)]
 pub(super) struct Schedule {
@@ -333,6 +365,7 @@ pub(super) struct Schedule {
     tick: u8,
 }
 
+/// Work assigned to the current slot, including potentially absent hens.
 #[derive(Clone, Copy)]
 pub(super) enum Update {
     Hen { index: u8, restarted: bool },
@@ -341,10 +374,12 @@ pub(super) enum Update {
 }
 
 impl Schedule {
+    /// Expose the slot to the comparison harness.
     #[cfg(test)]
     pub(super) fn tick(self) -> u8 {
         self.tick
     }
+    /// Use the shorter hen rotation from difficulty four.
     pub(super) fn new(difficulty: u8) -> Self {
         // Empty slots still consume a turn on levels with fewer hens.
         Self {
@@ -353,6 +388,7 @@ impl Schedule {
         }
     }
 
+    /// Advance before dispatch, reserving slot zero for duck and four for time.
     pub(super) const fn advance(&mut self) -> Update {
         self.tick = (self.tick + 1) % 8;
         match self.tick {
@@ -369,6 +405,7 @@ impl Schedule {
         }
     }
 
+    /// Permit movement sounds on even slots.
     pub(super) const fn footstep_due(self) -> bool {
         self.tick.is_multiple_of(2)
     }

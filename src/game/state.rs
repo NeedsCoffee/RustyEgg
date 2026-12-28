@@ -1,3 +1,5 @@
+//! Working state for the active turn. Test-only fields and byte access preserve the reference memory layout.
+
 //! Live gameplay state. Only the differential tests need the original byte layout.
 #[cfg(test)]
 use super::actors::{Direction, HenPhase};
@@ -10,6 +12,7 @@ use super::{
     rng::GameRng,
 };
 use bytemuck::Zeroable;
+/// Latched outcome checked after actor updates.
 #[cfg(not(test))]
 #[repr(u8)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Zeroable)]
@@ -21,6 +24,7 @@ enum LifeState {
 
 type PlayerRecords = [PlayerRecord; GameState::PLAYER_SLOTS as usize];
 
+/// Motion rule selected before displacement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Zeroable)]
 #[repr(u8)]
 pub(super) enum Action {
@@ -31,6 +35,7 @@ pub(super) enum Action {
     Ride,
 }
 
+/// Sprite orientation independent of velocity.
 #[derive(Clone, Copy, PartialEq, Eq, Zeroable)]
 #[repr(i8)]
 pub(super) enum Facing {
@@ -39,6 +44,7 @@ pub(super) enum Facing {
     Right = 1,
 }
 
+/// Board, actors, active turn, player records and packed image.
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 pub(super) struct GameState {
@@ -185,6 +191,7 @@ pub(super) struct GameState {
     pub(super) unused: [u8; 32640],
 }
 
+/// Wrapped pixel coordinates, tile indices, sub-tile offsets and signed step deltas.
 #[cfg_attr(test, repr(C), derive(bytemuck::Pod))]
 #[derive(Clone, Copy, Zeroable, PartialEq, Eq)]
 pub(super) struct PlayerMotion {
@@ -213,10 +220,12 @@ pub(super) struct PlayerMotion {
 }
 
 impl PlayerMotion {
+    /// Set starting coordinates for the new player.
     pub(super) const fn place_at_spawn(&mut self) {
         self.x = 60;
         self.y = 32;
     }
+    /// Reset alignment for the first movement step.
     pub(super) const fn align_at_spawn(&mut self) {
         [self.tile_x, self.tile_y] = [7, 2];
         [self.offset_x, self.offset_y] = [7, 0];
@@ -240,27 +249,32 @@ impl std::ops::DerefMut for GameState {
 #[cfg(test)]
 impl<I: std::slice::SliceIndex<[u8]>> std::ops::Index<I> for GameState {
     type Output = I::Output;
+    /// Expose the test image as bytes for the oracle.
     fn index(&self, index: I) -> &Self::Output {
         &bytemuck::bytes_of(self)[index]
     }
 }
 #[cfg(test)]
 impl<I: std::slice::SliceIndex<[u8]>> std::ops::IndexMut<I> for GameState {
+    /// Allow reference writes into the test memory layout.
     fn index_mut(&mut self, index: I) -> &mut Self::Output {
         &mut bytemuck::bytes_of_mut(self)[index]
     }
 }
 #[cfg(test)]
 impl GameState {
+    /// Iterate over the comparison image in address order.
     pub(super) fn iter(&self) -> std::slice::Iter<'_, u8> {
         self[..].iter()
     }
+    /// Visit writable bytes of the comparison image.
     pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, u8> {
         self[..].iter_mut()
     }
 }
 
 impl GameState {
+    /// Select the currently displayed player image.
     pub(super) const fn player_sprite(&self) -> super::assets::SpriteId {
         #[cfg(test)]
         {
@@ -272,6 +286,7 @@ impl GameState {
         }
     }
 
+    /// Store the frame used for both drawing and XOR erasure.
     pub(super) const fn set_pose(&mut self, pose: PlayerPose) {
         #[cfg(test)]
         {
@@ -285,6 +300,7 @@ impl GameState {
 
     pub(super) const PLAYER_SLOTS: u8 = 4;
 
+    /// Latch completion so the decimal bonus cannot underflow.
     pub(super) const fn finish_bonus(&mut self) {
         #[cfg(test)]
         {
@@ -296,6 +312,7 @@ impl GameState {
         }
     }
 
+    /// Test the bonus completion latch.
     pub(super) const fn bonus_finished(&self) -> bool {
         #[cfg(test)]
         {
@@ -307,6 +324,7 @@ impl GameState {
         }
     }
 
+    /// Read the active movement rule.
     pub(super) const fn action(&self) -> Action {
         #[cfg(not(test))]
         {
@@ -322,6 +340,7 @@ impl GameState {
         }
     }
 
+    /// Select the next movement rule.
     pub(super) const fn set_action(&mut self, action: Action) {
         #[cfg(not(test))]
         {
@@ -334,10 +353,12 @@ impl GameState {
     }
 
     // The oracle stores one row per attribute rather than one record per hen.
+    /// Read one actor by slot.
     #[cfg(not(test))]
     pub(super) const fn hen(&self, index: usize) -> Hen {
         self.hens[index]
     }
+    /// Reconstruct one hen from reference arrays.
     #[cfg(test)]
     pub(super) fn hen(&self, index: usize) -> Hen {
         Hen {
@@ -354,6 +375,7 @@ impl GameState {
         }
     }
 
+    /// Store a hen in the selected representation.
     pub(super) const fn set_hen(&mut self, index: usize, hen: Hen) {
         #[cfg(not(test))]
         {
@@ -371,6 +393,7 @@ impl GameState {
         }
     }
 
+    /// Whether the layout includes moving platforms.
     pub(super) const fn has_lift(&self) -> bool {
         #[cfg(test)]
         {
@@ -382,6 +405,7 @@ impl GameState {
         }
     }
 
+    /// Latch an award until the actor update.
     pub(super) const fn request_life(&mut self) {
         #[cfg(test)]
         {
@@ -393,6 +417,7 @@ impl GameState {
         }
     }
 
+    /// Consume a pending life award exactly once.
     pub(super) fn take_extra_life(&mut self) -> bool {
         let pending = std::mem::take(&mut self.extra_life);
         #[cfg(test)]
@@ -405,11 +430,13 @@ impl GameState {
         }
     }
 
+    /// Convert a zero-based player identifier to a record index.
     pub(super) fn player_slot(player: u8) -> usize {
         assert!(player < Self::PLAYER_SLOTS);
         usize::from(player)
     }
 
+    /// Horizontal start of the active score.
     pub(super) const fn score_origin(&self) -> u8 {
         #[cfg(test)]
         {
@@ -421,14 +448,17 @@ impl GameState {
         }
     }
 
+    /// Horizontal anchor for a zero-based player panel.
     pub(super) const fn panel_origin(player: u8) -> u8 {
         27 + 34 * player
     }
 
+    /// Convert to a displayed number with byte wrap.
     pub(super) const fn level_number(&self) -> u8 {
         self.level.wrapping_add(1)
     }
 
+    /// Restore five lives and level zero in all four slots.
     pub(super) fn reset_players(&mut self) {
         #[cfg(test)]
         {
@@ -442,6 +472,7 @@ impl GameState {
         }
     }
 
+    /// Read the remaining lives for one slot.
     pub(super) fn lives(&self, player: u8) -> u8 {
         #[cfg(test)]
         {
@@ -453,6 +484,7 @@ impl GameState {
         }
     }
 
+    /// Borrow the current life counter for an award or loss.
     pub(super) fn active_lives_mut(&mut self) -> &mut u8 {
         #[cfg(test)]
         {
@@ -464,6 +496,7 @@ impl GameState {
         }
     }
 
+    /// Restore level, score and bonus before rebuilding a turn.
     pub(super) fn load_turn(&mut self) {
         #[cfg(test)]
         {
@@ -479,6 +512,7 @@ impl GameState {
         self.bonus_done = turn.bonus_done;
     }
 
+    /// Persist active level, score and bonus before changing players.
     pub(super) fn save_turn(&mut self) {
         #[cfg(test)]
         {
@@ -495,14 +529,17 @@ impl GameState {
         };
     }
 
+    /// Borrow the current player’s progress.
     pub(super) fn active_record(&self) -> &PlayerRecord {
         &self.records[Self::player_slot(self.player)]
     }
 
+    /// Update the current player’s progress.
     pub(super) fn active_record_mut(&mut self) -> &mut PlayerRecord {
         &mut self.records[Self::player_slot(self.player)]
     }
 
+    /// Latch a fatal event for the end-of-frame check.
     pub(super) const fn record_death(&mut self) {
         #[cfg(test)]
         {
@@ -514,6 +551,7 @@ impl GameState {
         }
     }
 
+    /// Clear the death latch before play resumes.
     pub(super) const fn revive(&mut self) {
         #[cfg(test)]
         {
@@ -525,6 +563,7 @@ impl GameState {
         }
     }
 
+    /// Whether any fatal event has been recorded.
     pub(super) const fn is_dead(&self) -> bool {
         #[cfg(test)]
         {
@@ -536,10 +575,12 @@ impl GameState {
         }
     }
 
+    /// Read the typed orientation.
     #[cfg(not(test))]
     pub(super) const fn facing(&self) -> Facing {
         self.motion.facing
     }
+    /// Decode orientation from the sign of the reference byte.
     #[cfg(test)]
     pub(super) fn facing(&self) -> Facing {
         match self.motion.facing.cmp(&0) {
@@ -549,6 +590,7 @@ impl GameState {
         }
     }
 
+    /// Set orientation without changing motion.
     pub(super) const fn face(&mut self, facing: Facing) {
         #[cfg(test)]
         {
@@ -560,6 +602,7 @@ impl GameState {
         }
     }
 
+    /// Round the vertical tile up at half height while retaining the current column.
     pub(super) fn pickup_position(&self) -> (u8, u8) {
         (
             self.motion.tile_x,
@@ -571,6 +614,7 @@ impl GameState {
 }
 
 // The two yellow inks look identical but XOR differently over other sprites.
+/// Mode 2 XOR mask for the left pixel in a pair.
 #[derive(Clone, Copy, PartialEq, Eq, bytemuck::Zeroable)]
 #[cfg_attr(test, repr(transparent), derive(bytemuck::Pod))]
 pub(super) struct SpriteColour(u8);
@@ -582,6 +626,7 @@ impl SpriteColour {
     pub(super) const ALT_YELLOW: Self = Self(32);
     pub(super) const CYAN: Self = Self(128);
 
+    /// Shift to the interleaved bit positions of the selected pixel.
     pub(super) const fn mask(self, pixel: usize) -> u8 {
         self.0 >> (pixel % 2)
     }

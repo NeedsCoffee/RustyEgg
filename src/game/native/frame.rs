@@ -1,3 +1,5 @@
+//! Frame boundaries are ordered. Resolve fatal contact before level completion and completion before quit.
+
 use super::Game;
 #[cfg(not(test))]
 use super::Phase::{self, Attract, CheckLevel, CheckPause, Death, Input, ReadClock, StartBonus};
@@ -9,6 +11,7 @@ use super::stages::award_life;
 #[cfg(test)]
 use super::trace_sites as sites;
 
+/// Mirror the reference clock read and reset for comparison.
 #[cfg(test)]
 pub(super) fn trace_clock(g: &mut Game) {
     g.call(CheckClock.address() - 1);
@@ -22,6 +25,7 @@ pub(super) fn trace_clock(g: &mut Game) {
     g.y = g.nz(0);
 }
 
+/// Begin a live update by checking the fixed pause key.
 pub(super) fn poll_pause(g: &mut Game) -> Phase {
     #[cfg(test)]
     g.trace_call(Move);
@@ -29,6 +33,7 @@ pub(super) fn poll_pause(g: &mut Game) -> Phase {
     poll_key(g, FixedKey::Pause, CheckPause)
 }
 
+/// Move lifts, dispatch one scheduled update, grant lives and check contacts before timekeeping.
 pub(super) fn update_actors(g: &mut Game) -> Phase {
     traced!(sites::UPDATE_ACTORS_TO_ANIMATE_LIFT, animate_lift(g));
     traced!(sites::UPDATE_ACTORS_TO_UPDATE_BIRDS, update_birds(g));
@@ -40,6 +45,7 @@ pub(super) fn update_actors(g: &mut Game) -> Phase {
     ReadClock
 }
 
+/// Resolve a latched death or a player whose feet passed below the screen.
 pub(super) fn check_death(g: &mut Game) -> Phase {
     let already_dead = g.state.is_dead();
     let next = if already_dead {
@@ -53,6 +59,7 @@ pub(super) fn check_death(g: &mut Game) -> Phase {
     next
 }
 
+/// Choose bonus, attract mode or another input scan in priority order.
 pub(super) fn check_level(g: &mut Game) -> Phase {
     snapshot!(g, a = g.nz(g.state.eggs));
     let next = if g.state.eggs == 0 {
